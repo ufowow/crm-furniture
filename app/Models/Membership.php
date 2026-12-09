@@ -36,4 +36,9 @@ class Membership extends Pivot
     {
         return $this->belongsTo(User::class);
     }
+
+    public function role(): BelongsTo
+    {
+        return $this->belongsTo(Role::class);
+    }
 }

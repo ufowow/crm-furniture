@@ -1,8 +1,17 @@
 <?php
 
+use App\Http\Controllers\ClientController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DocumentController;
+use App\Http\Controllers\MaterialController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\StockController;
+use App\Http\Controllers\TaskController;
+use App\Http\Controllers\Tenant\EmployeeController;
 use App\Http\Controllers\Tenant\InvitationController;
+use App\Http\Controllers\Tenant\RoleController;
 use App\Http\Controllers\Tenant\TenantController;
 use Illuminate\Support\Facades\Route;
 
@@ -14,7 +23,7 @@ Route::get('/dashboard', DashboardController::class)
     ->middleware(['auth', 'verified'])
     ->name('dashboard');
 
-// TODO (stage 2): restrict these routes by membership permissions.
+// Workspace selection is a personal action of the user, it is not gated by permissions.
 Route::middleware('auth')->group(function () {
     Route::get('/tenants/create', [TenantController::class, 'create'])->name('tenants.create');
     Route::post('/tenants', [TenantController::class, 'store'])->name('tenants.store');
@@ -22,7 +31,116 @@ Route::middleware('auth')->group(function () {
     Route::get('/tenant/select', [TenantController::class, 'select'])->name('tenant.select');
     Route::post('/tenant/switch/{tenant}', [TenantController::class, 'switch'])->name('tenant.switch');
 
-    Route::post('/tenant/invitations', [InvitationController::class, 'store'])->name('tenant.invitations.store');
+    // Roles and permissions (spec §6).
+    Route::get('/roles', [RoleController::class, 'index'])
+        ->middleware('can:roles.list')->name('roles.index');
+    Route::post('/roles', [RoleController::class, 'store'])
+        ->middleware('can:roles.manage')->name('roles.store');
+    Route::post('/roles/{role}/copy', [RoleController::class, 'copy'])
+        ->middleware('can:roles.manage')->name('roles.copy');
+    Route::patch('/roles/{role}', [RoleController::class, 'update'])
+        ->middleware('can:roles.manage')->name('roles.update');
+    Route::delete('/roles/{role}', [RoleController::class, 'destroy'])
+        ->middleware('can:roles.manage')->name('roles.destroy');
+
+    // Employees (spec §6.5).
+    Route::get('/employees', [EmployeeController::class, 'index'])
+        ->middleware('can:users.manage')->name('employees.index');
+    Route::patch('/employees/{membership}', [EmployeeController::class, 'update'])
+        ->middleware('can:users.manage')->name('employees.update');
+
+    Route::post('/tenant/invitations', [InvitationController::class, 'store'])
+        ->middleware('can:users.manage')->name('tenant.invitations.store');
+
+    // Clients (spec §4.2, §6.3).
+    Route::get('/clients', [ClientController::class, 'index'])
+        ->middleware('can:clients.view')->name('clients.index');
+    Route::post('/clients', [ClientController::class, 'store'])
+        ->middleware('can:clients.edit')->name('clients.store');
+    Route::patch('/clients/{client}', [ClientController::class, 'update'])
+        ->middleware('can:clients.edit')->name('clients.update');
+    Route::delete('/clients/{client}', [ClientController::class, 'destroy'])
+        ->middleware('can:clients.edit')->name('clients.destroy');
+
+    // Materials (spec §4.2, §6.3).
+    Route::get('/materials', [MaterialController::class, 'index'])
+        ->middleware('can:stock.view')->name('materials.index');
+    Route::post('/materials', [MaterialController::class, 'store'])
+        ->middleware('can:stock.edit')->name('materials.store');
+    Route::patch('/materials/{material}', [MaterialController::class, 'update'])
+        ->middleware('can:stock.edit')->name('materials.update');
+    Route::delete('/materials/{material}', [MaterialController::class, 'destroy'])
+        ->middleware('can:stock.edit')->name('materials.destroy');
+
+    // Stock: balances, incoming deliveries, manual movements (spec §8.3).
+    Route::get('/stock', [StockController::class, 'index'])
+        ->middleware('can:stock.view')->name('stock.index');
+    Route::post('/stock/receive', [StockController::class, 'receive'])
+        ->middleware('can:stock.receive')->name('stock.receive');
+    Route::post('/stock/adjust', [StockController::class, 'manualAdjust'])
+        ->middleware('can:stock.edit')->name('stock.adjust');
+
+    // Products and services with the tech card (spec §4.2, §8.2).
+    Route::post('/products/calculate', [ProductController::class, 'calculate'])
+        ->middleware('can:products.view')->name('products.calculate');
+    Route::get('/products', [ProductController::class, 'index'])
+        ->middleware('can:products.view')->name('products.index');
+    Route::post('/products', [ProductController::class, 'store'])
+        ->middleware('can:products.edit')->name('products.store');
+    Route::patch('/products/{product}', [ProductController::class, 'update'])
+        ->middleware('can:products.edit')->name('products.update');
+    Route::delete('/products/{product}', [ProductController::class, 'destroy'])
+        ->middleware('can:products.edit')->name('products.destroy');
+
+    // Orders with statuses (spec §4.3, §8.1). The list is not gated by `can:` —
+    // the 'own' scope of orders.view filters it in the controller.
+    Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+    Route::post('/orders', [OrderController::class, 'store'])
+        ->middleware('can:orders.create')->name('orders.store');
+    Route::get('/orders/{order}', [OrderController::class, 'show'])
+        ->middleware('can:orders.view,order')->name('orders.show');
+    Route::patch('/orders/{order}', [OrderController::class, 'update'])
+        ->middleware('can:orders.edit,order')->name('orders.update');
+    Route::delete('/orders/{order}', [OrderController::class, 'destroy'])
+        ->middleware('can:orders.delete')->name('orders.destroy');
+    Route::post('/orders/{order}/status', [OrderController::class, 'changeStatus'])
+        ->middleware('can:orders.change_status,order')->name('orders.status');
+
+    // Documents: the list, the preview, the PDF and the stub of sending
+    // (spec §8.5). The list is not gated by `can:` — the 'own' scope of
+    // documents.view filters it in the controller. The template routes go
+    // first so {document} does not swallow «templates».
+    Route::get('/documents/templates', [DocumentController::class, 'templates'])
+        ->middleware('can:documents.view')->name('documents.templates.index');
+    Route::post('/documents/templates', [DocumentController::class, 'storeTemplate'])
+        ->middleware('can:documents.generate')->name('documents.templates.store');
+    Route::patch('/documents/templates/{template}', [DocumentController::class, 'updateTemplate'])
+        ->middleware('can:documents.generate')->name('documents.templates.update');
+    Route::delete('/documents/templates/{template}', [DocumentController::class, 'destroyTemplate'])
+        ->middleware('can:documents.generate')->name('documents.templates.destroy');
+
+    Route::get('/documents', [DocumentController::class, 'index'])->name('documents.index');
+    Route::get('/documents/{document}', [DocumentController::class, 'show'])
+        ->middleware('can:documents.view,document')->name('documents.show');
+    Route::get('/documents/{document}/pdf', [DocumentController::class, 'pdf'])
+        ->middleware('can:documents.view,document')->name('documents.pdf');
+    Route::post('/documents/{document}/send', [DocumentController::class, 'send'])
+        ->middleware('can:documents.send')->name('documents.send');
+    Route::delete('/documents/{document}', [DocumentController::class, 'destroy'])
+        ->middleware('can:documents.view,document')->name('documents.destroy');
+    Route::post('/orders/{order}/documents', [DocumentController::class, 'store'])
+        ->middleware(['can:orders.view,order', 'can:documents.generate'])->name('orders.documents.store');
+
+    // Tasks of executors: take and complete (spec §8.1, §6.3). The list is not
+    // gated by `can:` — the 'own' scope filters it in the controller.
+    Route::get('/tasks', [TaskController::class, 'index'])->name('tasks.index');
+    Route::post('/tasks', [TaskController::class, 'store'])
+        ->middleware('can:tasks.assign')->name('tasks.store');
+    Route::post('/tasks/{task}/take', [TaskController::class, 'take'])->name('tasks.take');
+    Route::post('/tasks/{task}/complete', [TaskController::class, 'complete'])
+        ->middleware('can:tasks.complete,task')->name('tasks.complete');
+    Route::post('/tasks/{task}/assign', [TaskController::class, 'assign'])
+        ->middleware('can:tasks.assign')->name('tasks.assign');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

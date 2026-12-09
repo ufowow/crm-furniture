@@ -18,25 +18,27 @@ use Illuminate\View\View;
 
 class InvitationController extends Controller
 {
-    public function __construct(protected TenantContext $context)
-    {
-    }
+    public function __construct(protected TenantContext $context) {}
 
     /**
-     * Invite an employee by email or phone.
+     * Invite an employee by email or phone, optionally with a role (spec §6.5).
      */
     public function store(Request $request): RedirectResponse
     {
-        $data = $request->validate([
-            'email' => ['nullable', 'required_without:phone', 'string', 'email', 'max:255'],
-            'phone' => ['nullable', 'required_without:email', 'string', 'max:255'],
-        ]);
-
         $tenant = $this->context->tenant();
 
         if (! $tenant) {
             return redirect()->route('tenant.select');
         }
+
+        $data = $request->validate([
+            'email' => ['nullable', 'required_without:phone', 'string', 'email', 'max:255'],
+            'phone' => ['nullable', 'required_without:email', 'string', 'max:255'],
+            'role_id' => [
+                'nullable',
+                Rule::exists('roles', 'id')->where('tenant_id', $tenant->id)->withoutTrashed(),
+            ],
+        ]);
 
         $user = User::query()
             ->when($data['email'] ?? null, fn ($query, $email) => $query->where('email', $email))
@@ -62,12 +64,14 @@ class InvitationController extends Controller
 
         $membership = $user->memberships()->create([
             'tenant_id' => $tenant->id,
-            'role_id' => null,
+            'role_id' => $data['role_id'] ?? null,
             'status' => Membership::STATUS_INVITED,
         ]);
 
+        // Back to the screen the invitation was sent from; the workspace selection
+        // page stays the fallback so the invite link is always shown somewhere.
         return redirect()
-            ->route('tenant.select')
+            ->back(fallback: route('tenant.select'))
             ->with('invite_url', URL::signedRoute('invitation.accept', $membership));
     }
 

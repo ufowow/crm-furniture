@@ -1,14 +1,21 @@
 @php
     $navItems = [
-        ['key' => 'orders', 'label' => 'Заказы', 'href' => route('dashboard'), 'active' => request()->routeIs('dashboard')],
-        ['key' => 'products', 'label' => 'Изделия', 'href' => '#', 'active' => false],
-        ['key' => 'stock', 'label' => 'Склад', 'href' => '#', 'active' => false],
+        ['key' => 'orders', 'label' => 'Заказы', 'href' => route('orders.index'), 'active' => request()->routeIs('orders.index') || request()->routeIs('orders.show')],
+        ['key' => 'tasks', 'label' => 'Задания', 'href' => route('tasks.index'), 'active' => request()->routeIs('tasks.index')],
+        ['key' => 'clients', 'label' => 'Клиенты', 'href' => route('clients.index'), 'active' => request()->routeIs('clients.index')],
+        ['key' => 'products', 'label' => 'Изделия', 'href' => route('products.index'), 'active' => request()->routeIs('products.index')],
+        ['key' => 'stock', 'label' => 'Склад', 'href' => route('stock.index'), 'active' => request()->routeIs('stock.index') || request()->routeIs('materials.index')],
         ['key' => 'reports', 'label' => 'Прибыль', 'href' => '#', 'active' => false],
-        ['key' => 'documents', 'label' => 'Документы', 'href' => '#', 'active' => false],
-        ['key' => 'team', 'label' => 'Сотрудники', 'href' => '#', 'active' => false],
+        ['key' => 'documents', 'label' => 'Документы', 'href' => route('documents.index'), 'active' => request()->routeIs('documents.*')],
+        ['key' => 'team', 'label' => 'Сотрудники', 'href' => route('employees.index'), 'active' => request()->routeIs('employees.index')],
+        ['key' => 'roles', 'label' => 'Роли', 'href' => route('roles.index'), 'active' => request()->routeIs('roles.index')],
         ['key' => 'settings', 'label' => 'Настройки', 'href' => '#', 'active' => false],
     ];
-    $mobileItems = array_slice($navItems, 0, 5);
+    // Явный список ключей (не срез): «Клиенты» не вытесняет «Документы» из мобильного меню.
+    $mobileItems = array_values(array_filter(
+        $navItems,
+        fn (array $item) => in_array($item['key'], ['orders', 'products', 'stock', 'reports', 'documents'], true),
+    ));
 @endphp
 
 <!-- Mobile top bar -->

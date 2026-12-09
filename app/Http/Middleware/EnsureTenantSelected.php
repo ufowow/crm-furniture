@@ -9,9 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureTenantSelected
 {
-    public function __construct(protected TenantContext $context)
-    {
-    }
+    public function __construct(protected TenantContext $context) {}
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -19,10 +17,13 @@ class EnsureTenantSelected
         $tenantId = $request->session()->get('tenant_id');
 
         if ($user && $tenantId) {
-            $membership = $user->memberships()->where('tenant_id', $tenantId)->first();
+            $membership = $user->memberships()
+                ->where('tenant_id', $tenantId)
+                ->with(['tenant', 'role.rolePermissions'])
+                ->first();
 
             if ($membership?->tenant) {
-                $this->context->set($membership->tenant);
+                $this->context->setMembership($membership);
             }
         }
 

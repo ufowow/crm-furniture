@@ -1,3 +1,8 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Alpine.js: спрятать элемент, пока сам фреймворк не покажет его через x-show (x-cloak). */
+[x-cloak] {
+    display: none !important;
+}

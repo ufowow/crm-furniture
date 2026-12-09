@@ -30,7 +30,7 @@ class TenantManagementTest extends TestCase
         $membership = $user->memberships()->first();
         $this->assertNotNull($membership);
         $this->assertSame($tenant->id, $membership->tenant_id);
-        $this->assertNull($membership->role_id);
+        $this->assertTrue($membership->role->is_owner);
         $this->assertSame('active', $membership->status);
 
         $this->assertSame($tenant->id, app(TenantContext::class)->tenantId());

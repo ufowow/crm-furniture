@@ -33,3 +33,5 @@ Thumbs.db
 .claude/
 .superpowers/
 /skills-lock.json
+
+.phpunit.result.cache

@@ -4,6 +4,7 @@ use App\Http\Middleware\EnsureTenantSelected;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,6 +18,14 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->web(append: [EnsureTenantSelected::class]);
+
+        // The active workspace must be known before the route bindings,
+        // otherwise `{order}` of another workspace resolves (spec §3,
+        // criterion 11.7).
+        $middleware->prependToPriorityList(
+            before: SubstituteBindings::class,
+            prepend: EnsureTenantSelected::class,
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Tenant;
 use App\Http\Controllers\Controller;
 use App\Models\Membership;
 use App\Models\Tenant;
+use App\Services\DocumentTemplateService;
+use App\Services\OrderStatusService;
+use App\Services\RoleService;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -12,9 +15,7 @@ use Illuminate\View\View;
 
 class TenantController extends Controller
 {
-    public function __construct(protected TenantContext $context)
-    {
-    }
+    public function __construct(protected TenantContext $context) {}
 
     /**
      * Display the workspace creation form.
@@ -25,10 +26,16 @@ class TenantController extends Controller
     }
 
     /**
-     * Store a new workspace and select it as active.
+     * Store a new workspace with role presets, default order statuses
+     * (metalworking preset, spec §7), the default document templates and
+     * select it as active.
      */
-    public function store(Request $request): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        RoleService $roles,
+        OrderStatusService $orderStatuses,
+        DocumentTemplateService $documentTemplates,
+    ): RedirectResponse {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'industry_preset' => ['nullable', 'in:'.implode(',', array_keys(Tenant::INDUSTRY_PRESETS))],
@@ -36,9 +43,15 @@ class TenantController extends Controller
 
         $tenant = Tenant::create($validated);
 
-        $request->user()->memberships()->create([
+        $roles->createPresets($tenant);
+        $orderStatuses->createDefaults($tenant);
+        $documentTemplates->createDefaults($tenant);
+
+        $ownerRole = $tenant->roles()->where('is_owner', true)->first();
+
+        $membership = $request->user()->memberships()->create([
             'tenant_id' => $tenant->id,
-            'role_id' => null,
+            'role_id' => $ownerRole?->id,
             'status' => Membership::STATUS_ACTIVE,
         ]);
 
@@ -63,14 +76,17 @@ class TenantController extends Controller
      */
     public function switch(Request $request, Tenant $tenant): RedirectResponse
     {
-        $isMember = $request->user()->memberships()->where('tenant_id', $tenant->id)->exists();
+        $membership = $request->user()->memberships()
+            ->where('tenant_id', $tenant->id)
+            ->with(['tenant', 'role.rolePermissions'])
+            ->first();
 
-        if (! $isMember) {
+        if (! $membership) {
             abort(403);
         }
 
         $request->session()->put('tenant_id', $tenant->id);
-        $this->context->set($tenant);
+        $this->context->setMembership($membership);
 
         return redirect()->route('dashboard');
     }

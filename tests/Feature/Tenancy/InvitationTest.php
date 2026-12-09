@@ -5,6 +5,7 @@ namespace Tests\Feature\Tenancy;
 use App\Models\Membership;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\RoleService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
@@ -17,7 +18,8 @@ class InvitationTest extends TestCase
     {
         $user = User::factory()->create();
         $tenant = Tenant::factory()->create();
-        $user->memberships()->create(['tenant_id' => $tenant->id, 'status' => 'active']);
+        $ownerRole = collect(app(RoleService::class)->createPresets($tenant))->firstWhere('is_owner', true);
+        $user->memberships()->create(['tenant_id' => $tenant->id, 'role_id' => $ownerRole->id, 'status' => 'active']);
 
         return [$user, $tenant];
     }

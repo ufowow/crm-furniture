@@ -3,7 +3,9 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Support\TenantContext;
 use Database\Factories\UserFactory;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -62,5 +64,78 @@ class User extends Authenticatable
     public function memberships(): HasMany
     {
         return $this->hasMany(Membership::class);
+    }
+
+    /**
+     * Role of the user in the given tenant (null for members without a role).
+     */
+    public function roleInTenant(int $tenantId): ?Role
+    {
+        return $this->memberships()
+            ->where('tenant_id', $tenantId)
+            ->with('role.rolePermissions')
+            ->first()
+            ?->role;
+    }
+
+    /**
+     * Role of the user in the currently active tenant (see TenantContext).
+     */
+    public function currentRole(): ?Role
+    {
+        $tenantId = app(TenantContext::class)->tenantId();
+
+        return $tenantId === null ? null : $this->roleInTenant($tenantId);
+    }
+
+    /**
+     * True when the user's current role is the owner role.
+     */
+    public function isOwner(): bool
+    {
+        return (bool) (app(TenantContext::class)->role() ?? $this->currentRole())?->is_owner;
+    }
+
+    /**
+     * Scope ('all'|'own') granted for a permission code in the current
+     * workspace, null when it is not granted — the same role resolution the
+     * Gate uses (see AppServiceProvider).
+     */
+    public function scopeFor(string $ability): ?string
+    {
+        return (app(TenantContext::class)->role() ?? $this->currentRole())?->scopeFor($ability);
+    }
+
+    /**
+     * Cost, purchase price and margin fields are visible only with
+     * finance.view_cost or products.view_cost (spec §6.3).
+     */
+    public function fieldsCostVisible(): bool
+    {
+        return $this->allowsAny('finance.view_cost', 'products.view_cost');
+    }
+
+    /**
+     * Profit fields are visible only with finance.view_profit (spec §6.3).
+     */
+    public function profitVisible(): bool
+    {
+        return $this->allows('finance.view_profit');
+    }
+
+    protected function allows(string $ability): bool
+    {
+        return app(Gate::class)->forUser($this)->allows($ability);
+    }
+
+    protected function allowsAny(string ...$abilities): bool
+    {
+        foreach ($abilities as $ability) {
+            if ($this->allows($ability)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
