@@ -31,3 +31,8 @@ auth.json
 
 # IDE
 .idea/
+
+# AI
+.docs/
+.claude/
+.superpowers/
