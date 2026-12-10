@@ -20,10 +20,10 @@
             @endif
 
             @if ($editing !== null)
-                @include('clients._form', ['client' => $editing])
+                @include('clients._form', ['client' => $editing, 'fieldDefs' => $fieldDefs])
             @elseif ($canEdit)
                 <div x-show="creating" x-cloak>
-                    @include('clients._form', ['client' => null])
+                    @include('clients._form', ['client' => null, 'fieldDefs' => $fieldDefs])
                 </div>
             @endif
 

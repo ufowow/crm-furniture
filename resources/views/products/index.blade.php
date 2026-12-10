@@ -1,7 +1,7 @@
 <x-app-layout>
     <x-slot name="header">
         <h2 class="font-semibold text-xl text-gray-800 dark:text-gray-200 leading-tight">
-            {{ __('Изделия') }}
+            {{ term('product', 'Изделия') }}
         </h2>
     </x-slot>
 
@@ -11,6 +11,8 @@
         // $editing — представленное изделие через ?edit=ID; createMode задаётся ?create=1 (из контроллера).
         // После ошибки валидации карточка снова открыта, чтобы были видны ошибки и старый ввод.
         $creating = $createMode || ($editing === null && old('name') !== null && $errors->any());
+        // Понятие отрасли (спека §4.4).
+        $productTerm = term('product', 'Изделие');
         $linkButtonClass = 'inline-flex items-center px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-500 rounded-md font-semibold text-xs text-gray-700 dark:text-gray-300 uppercase tracking-widest shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 transition ease-in-out duration-150';
     @endphp
 
@@ -23,18 +25,20 @@
             @endif
 
             @if ($editing !== null)
-                @include('products._editor', ['product' => $editing])
+                @include('products._editor', ['product' => $editing, 'fieldDefs' => $fieldDefs])
             @elseif ($canEdit && $creating)
-                @include('products._editor', ['product' => null])
+                @include('products._editor', ['product' => null, 'fieldDefs' => $fieldDefs])
             @endif
 
             <div class="p-4 sm:p-8 bg-white dark:bg-gray-800 shadow sm:rounded-lg">
                 <div class="flex items-center justify-between gap-3">
-                    <h3 class="font-semibold text-lg text-gray-900 dark:text-gray-100">{{ __('Изделия мастерской') }}</h3>
+                    <h3 class="font-semibold text-lg text-gray-900 dark:text-gray-100">
+                        {{ term('product', 'Изделия') }} {{ __('мастерской') }}
+                    </h3>
 
                     @if ($canEdit && $editing === null && ! $creating)
                         <a href="{{ route('products.index', ['create' => 1]) }}" class="{{ $linkButtonClass }}">
-                            {{ __('Добавить изделие') }}
+                            {{ __('Добавить') }} {{ mb_lcfirst($productTerm) }}
                         </a>
                     @endif
                 </div>
@@ -69,7 +73,7 @@
                                         </a>
 
                                         <form method="POST" action="{{ route('products.destroy', $item['id']) }}"
-                                              onsubmit="return confirm('{{ __('Удалить изделие «:name»?', ['name' => $item['name']]) }}')">
+                                              onsubmit="return confirm('{{ __('Удалить :what «:name»?', ['what' => mb_lcfirst($productTerm), 'name' => $item['name']]) }}')">
                                             @csrf
                                             @method('DELETE')
                                             <x-danger-button>{{ __('Удалить') }}</x-danger-button>

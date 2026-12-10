@@ -3,10 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ResolvesWorkspace;
+use App\Models\CustomFieldDef;
 use App\Models\Material;
+use App\Models\Operation;
 use App\Models\Product;
-use App\Models\ProductMaterial;
+use App\Models\ProductLine;
+use App\Models\Tenant;
 use App\Services\CostCalculator;
+use App\Support\CustomFields;
 use App\Support\TenantContext;
 use App\Support\TenantSettings;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -20,9 +24,9 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /**
- * Products and services with their tech card (spec §4.2) and the cost
- * calculation (spec §5). Cost fields of the JSON are returned only with the
- * matching rights (spec §6.3).
+ * Products and services with their tech card (spec §4.2, addendum №1 §1.3)
+ * and the cost calculation (spec §5). Cost fields of the JSON are returned
+ * only with the matching rights (spec §6.3).
  */
 class ProductController extends Controller
 {
@@ -38,7 +42,7 @@ class ProductController extends Controller
     {
         $this->requireTenant();
 
-        $products = Product::query()->with('materials')->orderBy('name')->get();
+        $products = Product::query()->with(['lines.material', 'lines.operation'])->orderBy('name')->get();
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -54,6 +58,9 @@ class ProductController extends Controller
             'items' => $products->map(fn (Product $product) => $this->present($product, $user))->all(),
             'editing' => $editing === null ? null : $this->present($editing, $user),
             'materials' => Material::query()->orderBy('name')->get(),
+            'operations' => Operation::query()->where('is_active', true)->orderBy('name')->get(),
+            // The custom fields of the product (spec §4.4).
+            'fieldDefs' => CustomFields::defs($this->requireTenant(), CustomFieldDef::ENTITY_PRODUCT),
             'canEdit' => (bool) $user?->can('products.edit'),
             'canSeeCost' => (bool) $user?->fieldsCostVisible(),
             'canSeeProfit' => (bool) $user?->profitVisible(),
@@ -65,38 +72,44 @@ class ProductController extends Controller
 
     public function store(Request $request): JsonResponse|RedirectResponse
     {
-        $this->requireTenant();
+        $tenant = $this->requireTenant();
 
-        $data = $this->validateProduct($request);
+        $data = $this->validateProduct($request, $tenant);
 
         $product = Product::create([
             'name' => $data['name'],
             'description' => $data['description'] ?? null,
-            'labor_hours' => (float) ($data['labor_hours'] ?? 0),
+            'price_mode' => $data['price_mode'] ?? Product::PRICE_MODE_AUTO,
+            'fixed_price' => $data['fixed_price'] ?? null,
             'markup_percent' => isset($data['markup_percent']) ? (float) $data['markup_percent'] : null,
+            // The values of the custom fields (spec §4.4).
+            'custom_fields' => CustomFields::values($tenant, CustomFieldDef::ENTITY_PRODUCT, $request),
         ]);
 
         $this->storePhoto($request, $product);
-        $product->materials()->sync($this->composition($data['materials'] ?? null));
+        $this->syncLines($product, $data);
 
         return $this->saved($request, $product, 'Изделие «:name» создано.', 201);
     }
 
     public function update(Request $request, Product $product): JsonResponse|RedirectResponse
     {
-        $this->requireTenant();
+        $tenant = $this->requireTenant();
 
-        $data = $this->validateProduct($request);
+        $data = $this->validateProduct($request, $tenant);
 
         $product->update([
             'name' => $data['name'],
             'description' => $data['description'] ?? null,
-            'labor_hours' => (float) ($data['labor_hours'] ?? 0),
+            'price_mode' => $data['price_mode'] ?? Product::PRICE_MODE_AUTO,
+            'fixed_price' => $data['fixed_price'] ?? null,
             'markup_percent' => isset($data['markup_percent']) ? (float) $data['markup_percent'] : null,
+            // The new values on top of the stored ones (spec §4.4).
+            'custom_fields' => CustomFields::merge($product, CustomFields::values($tenant, CustomFieldDef::ENTITY_PRODUCT, $request)),
         ]);
 
         $this->storePhoto($request, $product);
-        $product->materials()->sync($this->composition($data['materials'] ?? null));
+        $this->syncLines($product, $data);
 
         return $this->saved($request, $product, 'Изделие «:name» сохранено.');
     }
@@ -117,7 +130,8 @@ class ProductController extends Controller
     /**
      * Recalculation without saving — the markup slider of the product card
      * (spec §8.2, criterion 11.3). Accepts either a saved product
-     * (`product_id`) or a draft (`labor_hours` + `materials`).
+     * (`product_id`) or a draft (the material and operation rows of the
+     * composition).
      */
     public function calculate(Request $request): JsonResponse
     {
@@ -126,10 +140,12 @@ class ProductController extends Controller
         $data = $request->validate([
             'product_id' => ['nullable', Rule::exists('products', 'id')->where('tenant_id', $tenant->id)],
             'markup' => ['nullable', 'numeric', 'min:0', 'max:9999'],
-            'labor_hours' => ['nullable', 'numeric', 'min:0', 'max:999.99'],
             'materials' => ['nullable', 'array'],
             'materials.*.material_id' => ['required', 'integer', 'min:1'],
             'materials.*.qty' => ['required', 'numeric', 'gt:0'],
+            'operations' => ['nullable', 'array'],
+            'operations.*.operation_id' => ['required', 'integer', 'min:1'],
+            'operations.*.qty' => ['required', 'numeric', 'gt:0'],
         ]);
 
         $product = $this->productForCalculation($data);
@@ -148,88 +164,142 @@ class ProductController extends Controller
     protected function productForCalculation(array $data): Product
     {
         $product = isset($data['product_id'])
-            ? Product::query()->with('materials')->findOrFail((int) $data['product_id'])
-            : new Product(['name' => '', 'labor_hours' => 0, 'markup_percent' => null]);
+            ? Product::query()->with(['lines.material', 'lines.operation'])->findOrFail((int) $data['product_id'])
+            : new Product(['name' => '', 'markup_percent' => null, 'price_mode' => Product::PRICE_MODE_AUTO, 'fixed_price' => null]);
 
-        if (isset($data['labor_hours'])) {
-            $product->labor_hours = $data['labor_hours'];
-        }
+        $materials = $this->lineRows($data['materials'] ?? null, 'materials', 'material_id', 'Материал из состава не найден.');
+        $operations = $this->lineRows($data['operations'] ?? null, 'operations', 'operation_id', 'Операция из состава не найдена.');
 
-        $composition = $this->composition($data['materials'] ?? null);
-
-        if ($composition !== []) {
-            $product->setRelation('materials', $this->materialsFor($composition, $product->id));
+        if ($materials !== [] || $operations !== []) {
+            $product->setRelation('lines', $this->draftLines($product->getKey(), $materials, $operations));
         }
 
         return $product;
     }
 
     /**
-     * Composition rows of the request as [material_id => ['qty' => ...]];
-     * every material must belong to the workspace.
+     * Rows of one composition block of the request as [{id, qty}]; every
+     * material or operation must belong to the workspace (a system operation
+     * and a contractor one are both allowed, addendum №1 §1.2).
      *
-     * @return array<int, array<string, float>>
+     * @return list<array{id: int, qty: float}>
      */
-    protected function composition(mixed $rows): array
+    protected function lineRows(mixed $rows, string $field, string $refKey, string $notFoundMessage): array
     {
         if (! is_array($rows) || $rows === []) {
             return [];
         }
 
-        $qtyById = [];
+        $parsed = [];
 
         foreach ($rows as $row) {
-            $materialId = (int) ($row['material_id'] ?? 0);
+            $id = (int) ($row[$refKey] ?? 0);
             $qty = (float) ($row['qty'] ?? 0);
 
-            if ($materialId < 1 || $qty <= 0) {
+            if ($id < 1 || $qty <= 0) {
                 throw ValidationException::withMessages([
-                    'materials' => __('Укажите материал и его количество.'),
+                    $field => __('Укажите материал и его количество.'),
                 ]);
             }
 
-            $qtyById[$materialId] = $qty;
+            $parsed[] = ['id' => $id, 'qty' => $qty];
         }
 
-        $found = Material::query()->whereIn('id', array_keys($qtyById))->pluck('id')->all();
+        $query = $refKey === 'material_id' ? Material::query() : Operation::query();
+        $found = $query->whereIn('id', array_column($parsed, 'id'))->pluck('id')->all();
 
-        if (count($found) !== count($qtyById)) {
-            throw ValidationException::withMessages([
-                'materials' => __('Материал из состава не найден.'),
-            ]);
+        if (count($found) !== count(array_unique(array_column($parsed, 'id')))) {
+            throw ValidationException::withMessages([$field => __($notFoundMessage)]);
         }
 
-        return array_map(fn (float $qty) => ['qty' => $qty], $qtyById);
+        return $parsed;
     }
 
     /**
-     * @param  array<int, array<string, float>>  $composition
+     * Unsaved lines of a draft for the recalculation, with the references
+     * resolved so the calculator does not touch the database.
+     *
+     * @param  list<array{id: int, qty: float}>  $materials
+     * @param  list<array{id: int, qty: float}>  $operations
      */
-    protected function materialsFor(array $composition, ?int $productId): Collection
+    protected function draftLines(int|string|null $productId, array $materials, array $operations): Collection
     {
-        return Material::query()->whereIn('id', array_keys($composition))->get()
-            ->map(fn (Material $material) => $material->setRelation('pivot', new ProductMaterial([
+        $materialById = Material::query()->whereIn('id', array_column($materials, 'id'))->get()->keyBy('id');
+        $operationById = Operation::query()->whereIn('id', array_column($operations, 'id'))->get()->keyBy('id');
+
+        $lines = new Collection;
+        $position = 0;
+
+        foreach ($materials as $row) {
+            $lines->push((new ProductLine([
                 'product_id' => $productId,
-                'material_id' => $material->id,
-                'qty' => $composition[$material->id]['qty'],
-            ])));
+                'line_type' => ProductLine::TYPE_MATERIAL,
+                'material_id' => $row['id'],
+                'qty' => $row['qty'],
+                'position' => $position++,
+            ]))->setRelation('material', $materialById->get($row['id'])));
+        }
+
+        foreach ($operations as $row) {
+            $lines->push((new ProductLine([
+                'product_id' => $productId,
+                'line_type' => ProductLine::TYPE_OPERATION,
+                'operation_id' => $row['id'],
+                'qty' => $row['qty'],
+                'position' => $position++,
+            ]))->setRelation('operation', $operationById->get($row['id'])));
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The composition is rebuilt in full on every save, the position follows
+     * the order of the rows: materials first, then operations.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function syncLines(Product $product, array $data): void
+    {
+        $materials = $this->lineRows($data['materials'] ?? null, 'materials', 'material_id', 'Материал из состава не найден.');
+        $operations = $this->lineRows($data['operations'] ?? null, 'operations', 'operation_id', 'Операция из состава не найдена.');
+
+        $lines = [];
+        $position = 0;
+
+        foreach ($materials as $row) {
+            $lines[] = ['line_type' => ProductLine::TYPE_MATERIAL, 'material_id' => $row['id'], 'qty' => $row['qty'], 'position' => $position++];
+        }
+
+        foreach ($operations as $row) {
+            $lines[] = ['line_type' => ProductLine::TYPE_OPERATION, 'operation_id' => $row['id'], 'qty' => $row['qty'], 'position' => $position++];
+        }
+
+        $product->lines()->delete();
+        $product->lines()->createMany($lines);
     }
 
     /**
      * @return array<string, mixed>
      */
-    protected function validateProduct(Request $request): array
+    protected function validateProduct(Request $request, ?Tenant $tenant = null): array
     {
+        $tenant ??= $this->requireTenant();
+
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'photo' => ['nullable', 'image', 'max:4096'],
-            'labor_hours' => ['nullable', 'numeric', 'min:0', 'max:999.99'],
             'markup_percent' => ['nullable', 'numeric', 'min:0', 'max:999.99'],
+            'price_mode' => ['nullable', Rule::in([Product::PRICE_MODE_AUTO, Product::PRICE_MODE_FIXED])],
+            'fixed_price' => ['nullable', 'required_if:price_mode,'.Product::PRICE_MODE_FIXED, 'integer', 'min:0'],
             'materials' => ['nullable', 'array'],
             'materials.*.material_id' => ['required', 'integer', 'min:1'],
             'materials.*.qty' => ['required', 'numeric', 'gt:0'],
-        ]);
+            'operations' => ['nullable', 'array'],
+            'operations.*.operation_id' => ['required', 'integer', 'min:1'],
+            'operations.*.qty' => ['required', 'numeric', 'gt:0'],
+        ] + CustomFields::rules($tenant, CustomFieldDef::ENTITY_PRODUCT));
     }
 
     /**
@@ -257,14 +327,14 @@ class ProductController extends Controller
     protected function saved(Request $request, Product $product, string $message, int $status = 200): JsonResponse|RedirectResponse
     {
         if ($request->wantsJson()) {
-            return response()->json(['data' => $this->present($product->load('materials'), $request->user())], $status);
+            return response()->json(['data' => $this->present($product->load(['lines.material', 'lines.operation']), $request->user())], $status);
         }
 
         return redirect()->route('products.index')->with('success', __($message, ['name' => $product->name]));
     }
 
     /**
-     * @param  array{materials: int, labor: int, cost: int, price: int, profit: int, margin: float|null}  $calculation
+     * @param  array{materials: int, operations: int, cost: int, price: int, profit: int, margin: float|null}  $calculation
      * @return array<string, mixed>
      */
     protected function presentCalculation(array $calculation, ?Authenticatable $user): array
@@ -272,7 +342,11 @@ class ProductController extends Controller
         $data = ['price' => $calculation['price']];
 
         if ($user?->fieldsCostVisible()) {
-            $data += ['materials' => $calculation['materials'], 'labor' => $calculation['labor'], 'cost' => $calculation['cost']];
+            $data += [
+                'materials_cost' => $calculation['materials'],
+                'operations_cost' => $calculation['operations'],
+                'cost' => $calculation['cost'],
+            ];
         }
 
         if ($user?->profitVisible()) {
@@ -294,16 +368,30 @@ class ProductController extends Controller
             'name' => $product->name,
             'description' => $product->description,
             'photo_url' => $product->photo_path === null ? null : Storage::disk('public')->url($product->photo_path),
-            'labor_hours' => (float) $product->labor_hours,
+            'price_mode' => $product->price_mode,
+            'fixed_price' => $product->fixed_price,
             'markup_percent' => $product->markup_percent === null ? null : (float) $product->markup_percent,
+            // The values of the custom fields of the record (spec §4.4).
+            'custom_fields' => $product->custom_fields,
             'price' => $calculation['price'],
-            'composition' => $product->materials
-                ->map(fn (Material $material) => $this->presentCompositionRow($material, $user))
+            'materials' => $product->lines
+                ->where('line_type', ProductLine::TYPE_MATERIAL)
+                ->map(fn (ProductLine $line) => $this->presentMaterialLine($line, $user))
+                ->values()
+                ->all(),
+            'operations' => $product->lines
+                ->where('line_type', ProductLine::TYPE_OPERATION)
+                ->map(fn (ProductLine $line) => $this->presentOperationLine($line, $user))
+                ->values()
                 ->all(),
         ];
 
         if ($user?->fieldsCostVisible()) {
-            $data += ['materials' => $calculation['materials'], 'labor' => $calculation['labor'], 'cost' => $calculation['cost']];
+            $data += [
+                'materials_cost' => $calculation['materials'],
+                'operations_cost' => $calculation['operations'],
+                'cost' => $calculation['cost'],
+            ];
         }
 
         if ($user?->profitVisible()) {
@@ -314,22 +402,47 @@ class ProductController extends Controller
     }
 
     /**
-     * Purchase price of a material is financial data (spec §6.3).
+     * The prices of materials and operations are financial data (spec §6.3,
+     * addendum №1 §1.7).
      *
      * @return array<string, mixed>
      */
-    protected function presentCompositionRow(Material $material, ?Authenticatable $user): array
+    protected function presentMaterialLine(ProductLine $line, ?Authenticatable $user): array
     {
+        $material = $line->material;
+
         $row = [
-            'material_id' => $material->id,
-            'name' => $material->name,
-            'unit' => $material->unit,
-            'qty' => (float) $material->pivot->qty,
+            'material_id' => $material?->id,
+            'name' => $material?->name,
+            'unit' => $material?->unit,
+            'qty' => (float) $line->qty,
         ];
 
-        if ($user?->fieldsCostVisible()) {
+        if ($user?->fieldsCostVisible() && $material !== null) {
             $row['price'] = $material->price;
-            $row['cost'] = $this->calculator->lineCost((float) $material->pivot->qty, $material->price);
+            $row['cost'] = $this->calculator->lineCost((float) $line->qty, $material->price);
+        }
+
+        return $row;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function presentOperationLine(ProductLine $line, ?Authenticatable $user): array
+    {
+        $operation = $line->operation;
+
+        $row = [
+            'operation_id' => $operation?->id,
+            'name' => $operation?->name,
+            'unit' => $operation?->unit,
+            'qty' => (float) $line->qty,
+        ];
+
+        if ($user?->fieldsCostVisible() && $operation !== null) {
+            $row['price'] = $operation->price;
+            $row['cost'] = $this->calculator->lineCost((float) $line->qty, $operation->price);
         }
 
         return $row;

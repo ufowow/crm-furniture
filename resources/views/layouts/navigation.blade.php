@@ -1,15 +1,20 @@
 @php
+    // Понятия отрасли (спека §4.4): пользовательское слово показывается как есть,
+    // без склонений; запасной вариант — множественное число для пункта меню.
     $navItems = [
-        ['key' => 'orders', 'label' => 'Заказы', 'href' => route('orders.index'), 'active' => request()->routeIs('orders.index') || request()->routeIs('orders.show')],
+        ['key' => 'orders', 'label' => term('order', 'Заказы'), 'href' => route('orders.index'), 'active' => request()->routeIs('orders.index') || request()->routeIs('orders.show')],
         ['key' => 'tasks', 'label' => 'Задания', 'href' => route('tasks.index'), 'active' => request()->routeIs('tasks.index')],
         ['key' => 'clients', 'label' => 'Клиенты', 'href' => route('clients.index'), 'active' => request()->routeIs('clients.index')],
-        ['key' => 'products', 'label' => 'Изделия', 'href' => route('products.index'), 'active' => request()->routeIs('products.index')],
+        ['key' => 'products', 'label' => term('product', 'Изделия'), 'href' => route('products.index'), 'active' => request()->routeIs('products.index')],
         ['key' => 'stock', 'label' => 'Склад', 'href' => route('stock.index'), 'active' => request()->routeIs('stock.index') || request()->routeIs('materials.index')],
-        ['key' => 'reports', 'label' => 'Прибыль', 'href' => '#', 'active' => false],
+        // Операции техкарты (дополнение №1 §1): пункт виден только с правом operations.view.
+        ...(Auth::user()?->can('operations.view') ? [['key' => 'operations', 'label' => 'Операции', 'href' => route('operations.index'), 'active' => request()->routeIs('operations.index')]] : []),
+        ['key' => 'reports', 'label' => 'Прибыль', 'href' => route('reports.index'), 'active' => request()->routeIs('reports.*')],
         ['key' => 'documents', 'label' => 'Документы', 'href' => route('documents.index'), 'active' => request()->routeIs('documents.*')],
         ['key' => 'team', 'label' => 'Сотрудники', 'href' => route('employees.index'), 'active' => request()->routeIs('employees.index')],
         ['key' => 'roles', 'label' => 'Роли', 'href' => route('roles.index'), 'active' => request()->routeIs('roles.index')],
-        ['key' => 'settings', 'label' => 'Настройки', 'href' => '#', 'active' => false],
+        // Настройки мастерской (спека §8.7): пункт виден только с правом settings.manage.
+        ...(Auth::user()?->can('settings.manage') ? [['key' => 'settings', 'label' => 'Настройки', 'href' => route('settings.edit'), 'active' => request()->routeIs('settings.*')]] : []),
     ];
     // Явный список ключей (не срез): «Клиенты» не вытесняет «Документы» из мобильного меню.
     $mobileItems = array_values(array_filter(

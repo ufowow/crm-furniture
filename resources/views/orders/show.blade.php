@@ -1,8 +1,19 @@
+@php
+    // Деньги приходят копейками (спека §4); $prepayRub — предоплата в рублях для формы правки.
+    $money = fn ($kopecks) => number_format(((int) $kopecks) / 100, 2, ',', ' ') . ' ₽';
+    $today = now()->toDateString();
+    // Понятие отрасли (спека §4.4): до секции header, она рендерится раньше.
+    $orderTerm = term('order', 'Заказ');
+    $overdue = $order['due_date'] !== null && $order['due_date'] < $today;
+    $selectClass = 'block mt-1 w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm';
+    $taskStatuses = ['todo' => 'Ожидает', 'in_progress' => 'В работе', 'done' => 'Готово'];
+@endphp
+
 <x-app-layout>
     <x-slot name="header">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="font-semibold text-xl text-gray-800 dark:text-gray-200 leading-tight">
-                {{ __('Заказ :number', ['number' => $order['number']]) }}
+                {{ $orderTerm }} {{ $order['number'] }}
             </h2>
 
             <a href="{{ route('orders.index') }}"
@@ -11,15 +22,6 @@
             </a>
         </div>
     </x-slot>
-
-    @php
-        // Деньги приходят копейками (спека §4); $prepayRub — предоплата в рублях для формы правки.
-        $money = fn ($kopecks) => number_format(((int) $kopecks) / 100, 2, ',', ' ') . ' ₽';
-        $today = now()->toDateString();
-        $overdue = $order['due_date'] !== null && $order['due_date'] < $today;
-        $selectClass = 'block mt-1 w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm';
-        $taskStatuses = ['todo' => 'Ожидает', 'in_progress' => 'В работе', 'done' => 'Готово'];
-    @endphp
 
     <div class="py-12">
         <div class="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
@@ -56,7 +58,7 @@
                     <div class="min-w-0">
                         <div class="flex flex-wrap items-center gap-2">
                             <h3 class="font-semibold text-lg text-gray-900 dark:text-gray-100">
-                                {{ __('Заказ :number', ['number' => $order['number']]) }}
+                                {{ $orderTerm }} {{ $order['number'] }}
                             </h3>
 
                             @if ($order['status'] !== null)
@@ -72,6 +74,13 @@
 
                         <div class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                             {{ __('Клиент') }}: {{ $clientName ?? __('без клиента') }}
+
+                            {{-- Объект обслуживания (спека §4.3): автомобиль клиента автомастерской --}}
+                            @if ($assetTitle)
+                                <span class="mx-1">·</span>
+                                <span>{{ term('asset', 'Объект') }}: {{ $assetTitle }}</span>
+                            @endif
+
                             @if ($order['due_date'] !== null)
                                 <span class="mx-1">·</span>
                                 <span class="{{ $overdue ? 'text-red-600 dark:text-red-400 font-medium' : '' }}">
@@ -168,6 +177,50 @@
                                 <span>{{ number_format($order['margin'] * 100, 1, ',', ' ') }} %</span>
                             </div>
                         @endif
+                    </div>
+                @endif
+
+                {{-- Себестоимость: план и факт (дополнение №1 §2.3) — по правам на себестоимость --}}
+                @if ($canCost && array_key_exists('plan_cost', $order))
+                    <div class="mt-4 rounded-lg bg-gray-50 dark:bg-gray-700/50 p-3 space-y-1 text-sm">
+                        <div class="flex items-center justify-between">
+                            <span class="text-gray-500 dark:text-gray-400">
+                                {{ __('Себестоимость: план') }}
+                                <span class="ml-1 text-xs">({{ $order['cost_basis'] === 'fact' ? __('списано') : __('до списания') }})</span>
+                            </span>
+                            <span class="font-medium text-gray-800 dark:text-gray-200">{{ $money($order['plan_cost']) }}</span>
+                        </div>
+
+                        @if (array_key_exists('fact_cost', $order))
+                            <div class="flex items-center justify-between">
+                                <span class="text-gray-500 dark:text-gray-400">{{ __('факт') }}</span>
+                                <span class="text-gray-800 dark:text-gray-200">{{ $money($order['fact_cost']) }}</span>
+                            </div>
+
+                            <div class="flex items-center justify-between">
+                                <span class="text-gray-500 dark:text-gray-400">{{ __('отклонение') }}</span>
+                                <span class="{{ $order['deviation'] > 0
+                                    ? 'font-medium text-red-600 dark:text-red-400'
+                                    : ($order['deviation'] < 0 ? 'font-medium text-green-700 dark:text-green-400' : 'text-gray-800 dark:text-gray-200') }}">
+                                    {{ ($order['deviation'] >= 0 ? '+' : '−').$money(abs($order['deviation'])) }}
+                                </span>
+                            </div>
+                        @endif
+
+                        @if ($canRecalcPlan)
+                            <form method="POST" action="{{ route('orders.recalc_plan', $order['id']) }}" class="pt-1"
+                                  onsubmit="return confirm('{{ __('Пересчитать план заказа по текущим ценам?') }}')">
+                                @csrf
+                                <x-secondary-button class="!text-xs">{{ __('Пересчитать план по текущим ценам') }}</x-secondary-button>
+                            </form>
+                        @endif
+                    </div>
+                @endif
+
+                {{-- Предупреждение о текущей марже до списания (дополнение №1 §2.5, правило 10) --}}
+                @if ($currentMarginLow && array_key_exists('current_margin', $order))
+                    <div class="mt-4 rounded-lg bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 p-3 text-sm font-medium">
+                        {{ __('Текущая маржа по текущим ценам: :percent % — ниже порога', ['percent' => number_format($order['current_margin'] * 100, 1, ',', ' ')]) }}
                     </div>
                 @endif
 

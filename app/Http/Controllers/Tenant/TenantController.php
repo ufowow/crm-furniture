@@ -5,9 +5,7 @@ namespace App\Http\Controllers\Tenant;
 use App\Http\Controllers\Controller;
 use App\Models\Membership;
 use App\Models\Tenant;
-use App\Services\DocumentTemplateService;
-use App\Services\OrderStatusService;
-use App\Services\RoleService;
+use App\Services\IndustryPresetService;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,16 +24,13 @@ class TenantController extends Controller
     }
 
     /**
-     * Store a new workspace with role presets, default order statuses
-     * (metalworking preset, spec §7), the default document templates and
-     * select it as active.
+     * Store a new workspace configured by the industry preset (spec §7):
+     * role presets, order statuses, document templates, terminology, custom
+     * fields, calculation settings, the system operation «Работа» and the
+     * sample nomenclature. Without a preset the legacy defaults apply.
      */
-    public function store(
-        Request $request,
-        RoleService $roles,
-        OrderStatusService $orderStatuses,
-        DocumentTemplateService $documentTemplates,
-    ): RedirectResponse {
+    public function store(Request $request, IndustryPresetService $presets): RedirectResponse
+    {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'industry_preset' => ['nullable', 'in:'.implode(',', array_keys(Tenant::INDUSTRY_PRESETS))],
@@ -43,9 +38,11 @@ class TenantController extends Controller
 
         $tenant = Tenant::create($validated);
 
-        $roles->createPresets($tenant);
-        $orderStatuses->createDefaults($tenant);
-        $documentTemplates->createDefaults($tenant);
+        // The context goes first: the sample materials of the preset write
+        // their purchase movements into this workspace.
+        $this->context->set($tenant);
+
+        $presets->apply($tenant, $validated['industry_preset'] ?? null);
 
         $ownerRole = $tenant->roles()->where('is_owner', true)->first();
 

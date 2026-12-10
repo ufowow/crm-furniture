@@ -1,7 +1,7 @@
 <x-app-layout>
     <x-slot name="header">
         <h2 class="font-semibold text-xl text-gray-800 dark:text-gray-200 leading-tight">
-            {{ __('Заказы') }}
+            {{ term('order', 'Заказы') }}
         </h2>
     </x-slot>
 
@@ -10,6 +10,8 @@
         // открыта после ошибки валидации, чтобы были видны ошибки и старый ввод.
         $money = fn ($kopecks) => number_format(((int) $kopecks) / 100, 2, ',', ' ') . ' ₽';
         $today = now()->toDateString();
+        // Понятие отрасли (спека §4.4): слово словаря без склонений, в фразах — с маленькой буквы.
+        $orderTerm = term('order', 'Заказ');
         $creating = $canCreate && $errors->any() && (old('client_id') !== null || old('items') !== null);
         // Строки позиций: старый ввод при ошибке валидации, иначе одна пустая строка.
         $oldItems = old('items');
@@ -110,7 +112,7 @@
 
                         @if ($canCreate)
                             <x-primary-button type="button" x-show="! creating" @click="creating = true">
-                                {{ __('Новый заказ') }}
+                                {{ __('Новый') }} {{ mb_lcfirst($orderTerm) }}
                             </x-primary-button>
                         @endif
                     </div>
@@ -121,7 +123,7 @@
                         <form method="POST" action="{{ route('orders.store') }}">
                             @csrf
 
-                            <h4 class="font-medium text-gray-900 dark:text-gray-100">{{ __('Новый заказ') }}</h4>
+                            <h4 class="font-medium text-gray-900 dark:text-gray-100">{{ __('Новый') }} {{ mb_lcfirst($orderTerm) }}</h4>
 
                             <div class="mt-4 grid gap-4 sm:grid-cols-2">
                                 <div>
@@ -142,7 +144,36 @@
                                     <x-text-input id="order-due" name="due_date" type="date" class="block mt-1 w-full" :value="old('due_date')" />
                                     <x-input-error :messages="$errors->get('due_date')" class="mt-2" />
                                 </div>
+
+                                {{-- Объект обслуживания (спека §4.3): показывается, только если в мастерской есть объекты --}}
+                                @if ($assets->isNotEmpty())
+                                    <div>
+                                        <x-input-label for="order-asset" :value="term('asset', 'Объект')" />
+                                        <select id="order-asset" name="asset_id" class="{{ $selectClass }}">
+                                            <option value="">{{ __('Не указан') }}</option>
+                                            @foreach ($assets as $asset)
+                                                <option value="{{ $asset->id }}" @selected(old('asset_id') == $asset->id)>
+                                                    {{ $asset->title }}
+                                                    @if ($asset->client)
+                                                        ({{ $asset->client->name }})
+                                                    @endif
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                        <x-input-error :messages="$errors->get('asset_id')" class="mt-2" />
+                                    </div>
+                                @endif
                             </div>
+
+                            {{-- Свои поля заказа (спека §4.4) --}}
+                            @if ($orderFieldDefs->isNotEmpty())
+                                <div class="mt-4">
+                                    <h5 class="text-sm font-semibold text-gray-500 dark:text-gray-400">{{ __('Свои поля') }}</h5>
+                                    <div class="mt-2 grid gap-4 sm:grid-cols-2">
+                                        <x-custom-field-inputs :defs="$orderFieldDefs" />
+                                    </div>
+                                </div>
+                            @endif
 
                             <div class="mt-4">
                                 <h5 class="text-sm font-semibold text-gray-500 dark:text-gray-400">{{ __('Позиции') }}</h5>
@@ -193,7 +224,7 @@
                             </div>
 
                             <div class="mt-4 flex flex-wrap items-center gap-3">
-                                <x-primary-button>{{ __('Создать заказ') }}</x-primary-button>
+                                <x-primary-button>{{ __('Создать') }} {{ mb_lcfirst($orderTerm) }}</x-primary-button>
                                 <x-secondary-button type="button" @click="creating = false">{{ __('Отмена') }}</x-secondary-button>
                             </div>
                         </form>
@@ -211,7 +242,7 @@
                                     <div class="flex flex-wrap items-center gap-2">
                                         <a href="{{ route('orders.show', $row['id']) }}"
                                            class="font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
-                                            {{ __('Заказ :number', ['number' => $row['number']]) }}
+                                            {{ $orderTerm }} {{ $row['number'] }}
                                         </a>
 
                                         @if ($row['status'] !== null)

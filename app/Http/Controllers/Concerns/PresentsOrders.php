@@ -12,7 +12,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
  * order (total, prepayment, balance, unit prices) are visible to users with
  * the 'all' scope of orders.view — executors with the 'own' scope do not get
  * them, the keys are omitted from the payload, not set to null (spec §6.3,
- * criterion 11.5). The cost and profit fields follow the finance rights.
+ * criterion 11.5). The plan and the fact of the cost follow
+ * finance.view_cost or products.view_cost, the profit fields —
+ * finance.view_profit (addendum №1 §2.3).
  *
  * Requires the OrderService in $this->orders.
  */
@@ -47,12 +49,35 @@ trait PresentsOrders
             ];
         }
 
+        $hasFact = $this->orders->hasFact($order);
+
+        if ($user?->fieldsCostVisible()) {
+            $data['cost_basis'] = $hasFact ? 'fact' : 'plan';
+            $data['plan_cost'] = $this->orders->planCost($order);
+
+            // The fact is not there yet — the keys are omitted, not null
+            // (the pattern of the payload, see DECISIONS).
+            if ($hasFact) {
+                $data += [
+                    'fact_cost' => $this->orders->factCost($order),
+                    'deviation' => $this->orders->deviation($order),
+                ];
+            }
+        }
+
         if ($user?->profitVisible()) {
             $data += [
                 'profit' => $this->orders->profit($order),
                 'margin' => $this->orders->margin($order),
                 'is_low_margin' => $this->orders->isLowMargin($order),
             ];
+
+            // The warning of the card (addendum №1 §2.5): the margin by the
+            // current prices is shown only until the write-off — after it the
+            // fact is the truth.
+            if (! $hasFact) {
+                $data['current_margin'] = $this->orders->currentMargin($order);
+            }
         }
 
         return $data;
@@ -75,7 +100,7 @@ trait PresentsOrders
         }
 
         if ($user?->fieldsCostVisible()) {
-            $row['cost_snapshot'] = $item->cost_snapshot;
+            $row['plan_cost'] = (int) $item->plan_cost;
         }
 
         return $row;

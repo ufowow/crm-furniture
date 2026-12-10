@@ -25,16 +25,19 @@ class OrderStatusService
     }
 
     /**
-     * Create the four default statuses for a new workspace.
+     * Create the default statuses for a new workspace. Without an argument —
+     * the metalworking set (spec §7); an industry preset passes its own
+     * statuses through `IndustryPresetService`.
      *
+     * @param  list<array{key: string, name: string, color: string, position: int, is_initial: bool, is_final: bool, triggers: list<string>}>|null  $statuses
      * @return list<OrderStatus>
      */
-    public function createDefaults(Tenant $tenant): array
+    public function createDefaults(Tenant $tenant, ?array $statuses = null): array
     {
-        return DB::transaction(function () use ($tenant): array {
+        return DB::transaction(function () use ($tenant, $statuses): array {
             return array_map(
                 fn (array $status) => $tenant->orderStatuses()->create($status),
-                self::defaults(),
+                $statuses ?? self::defaults(),
             );
         });
     }

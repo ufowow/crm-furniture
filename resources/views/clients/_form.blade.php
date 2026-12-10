@@ -53,6 +53,16 @@
             </div>
         </div>
 
+        {{-- Свои поля клиента (спека §4.4) --}}
+        @if ($fieldDefs->isNotEmpty())
+            <div class="mt-4 border-t border-gray-100 dark:border-gray-700 pt-4">
+                <h4 class="text-sm font-semibold text-gray-500 dark:text-gray-400">{{ __('Свои поля') }}</h4>
+                <div class="mt-3 grid gap-4 sm:grid-cols-2">
+                    <x-custom-field-inputs :defs="$fieldDefs" :values="$client?->custom_fields ?? []" />
+                </div>
+            </div>
+        @endif
+
         <div class="mt-4 flex flex-wrap items-center gap-3">
             <x-primary-button>{{ $isCreate ? __('Создать клиента') : __('Сохранить') }}</x-primary-button>
             @if ($isCreate)

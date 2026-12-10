@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ResolvesWorkspace;
 use App\Models\Client;
+use App\Models\CustomFieldDef;
+use App\Models\Tenant;
+use App\Support\CustomFields;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -37,24 +40,33 @@ class ClientController extends Controller
         return view('clients.index', [
             'clients' => $clients,
             'editing' => $editId > 0 ? $clients->firstWhere('id', $editId) : null,
+            // The custom fields of the client (spec §4.4).
+            'fieldDefs' => CustomFields::defs($this->requireTenant(), CustomFieldDef::ENTITY_CLIENT),
             'canEdit' => (bool) $request->user()?->can('clients.edit'),
         ]);
     }
 
     public function store(Request $request): JsonResponse|RedirectResponse
     {
-        $this->requireTenant();
+        $tenant = $this->requireTenant();
 
-        $client = Client::create($this->validateClient($request));
+        $client = Client::create(
+            $this->validateClient($request, $tenant)
+            + ['custom_fields' => CustomFields::values($tenant, CustomFieldDef::ENTITY_CLIENT, $request)],
+        );
 
         return $this->saved($request, $client, 'Клиент «:name» создан.', 201);
     }
 
     public function update(Request $request, Client $client): JsonResponse|RedirectResponse
     {
-        $this->requireTenant();
+        $tenant = $this->requireTenant();
 
-        $client->update($this->validateClient($request));
+        // The new values on top of the stored ones (spec §4.4).
+        $client->update(
+            $this->validateClient($request, $tenant)
+            + ['custom_fields' => CustomFields::merge($client, CustomFields::values($tenant, CustomFieldDef::ENTITY_CLIENT, $request))],
+        );
 
         return $this->saved($request, $client, 'Клиент «:name» сохранён.');
     }
@@ -73,16 +85,21 @@ class ClientController extends Controller
     }
 
     /**
+     * The values of the custom fields are validated by their definitions
+     * (spec §4.4): a required definition makes the field mandatory.
+     *
      * @return array<string, string|null>
      */
-    protected function validateClient(Request $request): array
+    protected function validateClient(Request $request, ?Tenant $tenant = null): array
     {
+        $tenant ??= $this->requireTenant();
+
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:255'],
             'email' => ['nullable', 'string', 'email', 'max:255'],
             'note' => ['nullable', 'string'],
-        ]);
+        ] + CustomFields::rules($tenant, CustomFieldDef::ENTITY_CLIENT));
     }
 
     /**

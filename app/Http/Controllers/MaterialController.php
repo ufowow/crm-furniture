@@ -5,6 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\PresentsMaterials;
 use App\Http\Controllers\Concerns\ResolvesWorkspace;
 use App\Models\Material;
+use App\Models\PriceChange;
+use App\Services\ImportService;
+use App\Services\MaterialService;
+use App\Services\PriceChangeService;
 use App\Services\StockService;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
@@ -23,6 +27,8 @@ class MaterialController extends Controller
     public function __construct(
         protected TenantContext $context,
         protected StockService $stock,
+        protected PriceChangeService $priceChanges,
+        protected MaterialService $materials,
     ) {}
 
     /**
@@ -56,27 +62,46 @@ class MaterialController extends Controller
 
     public function store(Request $request): JsonResponse|RedirectResponse
     {
-        $this->requireTenant();
+        $tenant = $this->requireTenant();
 
-        $attributes = $this->attributes($request, forCreation: true);
-
-        // The balance starts at zero and is filled by the movement below,
-        // so an initial quantity is not counted twice.
-        $material = Material::create(['stock_qty' => 0] + $attributes);
-
-        // An initial balance is recorded as a purchase movement, so the history stays complete.
-        if ($attributes['stock_qty'] > 0) {
-            $this->stock->receive($material, $attributes['stock_qty'], $request->user()?->id);
-        }
+        $material = $this->materials->create($tenant, $this->attributes($request, forCreation: true), $request->user()?->id);
 
         return $this->saved($request, $material, 'Материал «:name» создан.', 201);
+    }
+
+    /**
+     * Nomenclature import from Excel/CSV (spec §9, criterion 11.2): valid
+     * rows become materials, the errors are collected row by row and do not
+     * stop the import. The right of the screen — stock.edit (DECISIONS):
+     * the import creates the same records as the editor.
+     */
+    public function import(Request $request, ImportService $imports): JsonResponse|RedirectResponse
+    {
+        $tenant = $this->requireTenant();
+
+        $validated = $request->validate(['file' => ['required', 'file', 'max:4096']]);
+
+        $result = $imports->importMaterials($tenant, $validated['file'], $request->user());
+
+        if ($request->wantsJson()) {
+            return response()->json(['data' => $result]);
+        }
+
+        return redirect()->route('materials.index')->with('import', $result);
     }
 
     public function update(Request $request, Material $material): JsonResponse|RedirectResponse
     {
         $this->requireTenant();
 
-        $material->update($this->attributes($request, forCreation: false));
+        $attributes = $this->attributes($request, forCreation: false);
+        $oldPrice = (int) $material->price;
+
+        $material->update($attributes);
+
+        // A manual price change goes to the journal (spec §5 rule 7, rule 9);
+        // saving the same value is not an event.
+        $this->priceChanges->record($material, $oldPrice, (int) $attributes['price'], PriceChange::SOURCE_MANUAL, $request->user()?->id);
 
         return $this->saved($request, $material, 'Материал «:name» сохранён.');
     }

@@ -66,9 +66,41 @@ class Tenant extends Model
         return $this->hasMany(Material::class);
     }
 
+    public function products(): HasMany
+    {
+        return $this->hasMany(Product::class);
+    }
+
+    public function operations(): HasMany
+    {
+        return $this->hasMany(Operation::class);
+    }
+
     public function orderStatuses(): HasMany
     {
         return $this->hasMany(OrderStatus::class);
+    }
+
+    public function customFieldDefs(): HasMany
+    {
+        return $this->hasMany(CustomFieldDef::class);
+    }
+
+    public function assets(): HasMany
+    {
+        return $this->hasMany(Asset::class);
+    }
+
+    /**
+     * The industry name of a concept (spec §4.4): the entry of the
+     * terminology dictionary in `settings`, or the fallback when the
+     * dictionary has none.
+     */
+    public function term(string $key, string $fallback): string
+    {
+        $name = $this->settings['terminology'][$key] ?? null;
+
+        return is_string($name) && $name !== '' ? $name : $fallback;
     }
 
     public function orders(): HasMany

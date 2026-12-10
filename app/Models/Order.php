@@ -24,6 +24,7 @@ class Order extends Model
         'tenant_id',
         'number',
         'client_id',
+        'asset_id',
         'created_by',
         'status_id',
         'due_date',
@@ -57,6 +58,15 @@ class Order extends Model
         return $this->belongsTo(OrderStatus::class);
     }
 
+    /**
+     * The asset of service (spec §4.3): the car of an auto repair shop; null
+     * for the industries without assets.
+     */
+    public function asset(): BelongsTo
+    {
+        return $this->belongsTo(Asset::class);
+    }
+
     public function assignee(): BelongsTo
     {
         return $this->belongsTo(User::class, 'assignee_id');
@@ -70,6 +80,24 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    /**
+     * The fact rows of the order (spec §4.3, addendum №1 §2.3).
+     */
+    public function costFacts(): HasMany
+    {
+        return $this->hasMany(OrderCostFact::class);
+    }
+
+    /**
+     * The material write-offs of the order (spec §5 rule 2); their
+     * `unit_cost` is the material part of the fact.
+     */
+    public function writeoffMovements(): HasMany
+    {
+        return $this->hasMany(StockMovement::class)
+            ->where('reason', StockMovement::REASON_ORDER_WRITEOFF);
     }
 
     public function tasks(): HasMany

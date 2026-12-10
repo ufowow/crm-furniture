@@ -109,18 +109,45 @@ HTML,
     }
 
     /**
-     * Create the two default templates for a new workspace (spec §11.1).
+     * Create the default templates for a new workspace (spec §11.1). Without
+     * an argument — the two metalworking templates; an industry preset passes
+     * its own `[type, name]` rows, the body of a known type is taken from the
+     * defaults (the layout is the same for all industries).
      *
+     * @param  list<array{type: string, name: string, body?: string}>|null  $templates
      * @return list<DocumentTemplate>
      */
-    public function createDefaults(Tenant $tenant): array
+    public function createDefaults(Tenant $tenant, ?array $templates = null): array
     {
-        return DB::transaction(function () use ($tenant): array {
+        return DB::transaction(function () use ($tenant, $templates): array {
             return array_map(
-                fn (array $template) => $tenant->documentTemplates()->create($template + ['is_default' => true]),
-                self::defaults(),
+                fn (array $template) => $tenant->documentTemplates()->create(
+                    $this->fillBody($template) + ['is_default' => true]
+                ),
+                $templates ?? self::defaults(),
             );
         });
+    }
+
+    /**
+     * The HTML body comes from the defaults unless the preset brought its own.
+     *
+     * @param  array{type: string, name: string, body?: string}  $template
+     * @return array{type: string, name: string, body: string}
+     */
+    protected function fillBody(array $template): array
+    {
+        if (isset($template['body'])) {
+            return $template;
+        }
+
+        foreach (self::defaults() as $default) {
+            if ($default['type'] === $template['type']) {
+                return ['type' => $template['type'], 'name' => $template['name'], 'body' => $default['body']];
+            }
+        }
+
+        return $template + ['body' => ''];
     }
 
     /**
