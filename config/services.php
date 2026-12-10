@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    // Telegram Bot API (spec §15): the messages and the webhook of the bot.
+    'telegram' => [
+        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'bot_username' => env('TELEGRAM_BOT_USERNAME'),
+        // The secret of the header X-Telegram-Bot-Api-Secret-Token (§15.7).
+        'secret' => env('TELEGRAM_WEBHOOK_SECRET'),
+    ],
+
 ];

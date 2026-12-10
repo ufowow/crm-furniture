@@ -55,4 +55,10 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
         </svg>
         @break
+    @case('notifications')
+        {{-- Колокольчик личного кабинета уведомлений (спека §15.4) --}}
+        <svg class="{{ $attributes->get('class', 'h-5 w-5') }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c.976.724 2.13 1.163 3.455 1.31a5.969 5.969 0 005.439 0m-3.441 0a5.971 5.971 0 003.441 0" />
+        </svg>
+        @break
 @endswitch

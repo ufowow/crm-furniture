@@ -7,6 +7,8 @@ use App\Models\PriceChange;
 use App\Models\StockMovement;
 use App\Models\Tenant;
 use App\Services\Costing\CostingStrategyFactory;
+use App\Support\NotificationEvents;
+use App\Support\TenantSettings;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -22,6 +24,8 @@ class StockService
     public function __construct(
         protected CostingStrategyFactory $strategies,
         protected PriceChangeService $priceChanges,
+        protected NotificationService $notifications,
+        protected TenantSettings $settings,
     ) {}
 
     /**
@@ -47,6 +51,8 @@ class StockService
             $this->priceChanges->apply($material, $unitCost, PriceChange::SOURCE_RECEIPT, $userId);
         }
 
+        $this->notifyIfLow($material);
+
         return $movement;
     }
 
@@ -64,7 +70,11 @@ class StockService
             ]);
         }
 
-        return $this->move($material, $qty, StockMovement::REASON_MANUAL, $userId, $comment);
+        $movement = $this->move($material, $qty, StockMovement::REASON_MANUAL, $userId, $comment);
+
+        $this->notifyIfLow($material);
+
+        return $movement;
     }
 
     /**
@@ -96,6 +106,8 @@ class StockService
 
         $this->move($material, -$writtenOff, StockMovement::REASON_ORDER_WRITEOFF, $userId, orderId: $orderId, unitCost: $unitCost);
 
+        $this->notifyIfLow($material);
+
         return $writtenOff;
     }
 
@@ -110,6 +122,31 @@ class StockService
             ->whereColumn('stock_qty', '<', 'min_stock_qty')
             ->orderBy('name')
             ->get();
+    }
+
+    /**
+     * The stock became lower than the minimum (spec §5 rule 3, §15.2): the
+     * message goes into the digest of the morning (the default mode of the
+     * event), once a day by the dedup key.
+     */
+    protected function notifyIfLow(Material $material): void
+    {
+        if (! $this->isLow($material->refresh())) {
+            return;
+        }
+
+        $this->notifications->notify(
+            $material->tenant,
+            NotificationEvents::STOCK_LOW,
+            [
+                'name' => $material->name,
+                'qty' => rtrim(rtrim(number_format((float) $material->stock_qty, 3, '.', ''), '0'), '.'),
+                'min' => rtrim(rtrim(number_format((float) $material->min_stock_qty, 3, '.', ''), '0'), '.'),
+                'unit' => $material->unit,
+            ],
+            dedupKey: 'stock.low:'.$material->id.':'.$this->settings->now($material->tenant)->toDateString(),
+            url: route('stock.index'),
+        );
     }
 
     protected function move(Material $material, float $qty, string $reason, ?int $userId, ?string $comment = null, ?int $orderId = null, ?int $unitCost = null): StockMovement

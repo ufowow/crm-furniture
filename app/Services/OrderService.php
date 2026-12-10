@@ -15,9 +15,11 @@ use App\Models\StockMovement;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\AuditLogger;
+use App\Support\NotificationEvents;
 use App\Support\TenantSettings;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -38,6 +40,8 @@ class OrderService
         protected TenantSettings $settings,
         protected AuditLogger $audit,
         protected DocumentTemplateService $documentTemplates,
+        protected NotificationService $notifications,
+        protected LimitService $limits,
     ) {}
 
     /**
@@ -47,7 +51,11 @@ class OrderService
      */
     public function create(Tenant $tenant, User $user, array $data): Order
     {
-        return DB::transaction(function () use ($tenant, $user, $data): Order {
+        // The limit of the tariff (spec §10): 422 with the message when the
+        // workspace has used up the orders of the month.
+        $this->limits->assertAllowed($tenant, LimitService::ORDERS_PER_MONTH);
+
+        $order = DB::transaction(function () use ($tenant, $user, $data): Order {
             $status = $this->statuses->initial($tenant);
 
             if ($status === null) {
@@ -96,6 +104,138 @@ class OrderService
 
             return $order;
         });
+
+        // The notifications go after the transaction of the creation
+        // (spec §15.7.1): the shortage is computed on the saved order.
+        $this->notifyCreated($tenant, $order);
+
+        return $order;
+    }
+
+    /**
+     * The notifications of the creation (spec §15.2): `order.created` to the
+     * managers, `stock.shortage_for_order` by the algorithm §15.3 (the soft
+     * reserve of the other open orders) and `order.margin_low` to the
+     * financial ones.
+     */
+    protected function notifyCreated(Tenant $tenant, Order $order): void
+    {
+        $this->notifications->notify(
+            $tenant,
+            NotificationEvents::ORDER_CREATED,
+            [
+                'number' => $order->number,
+                'client' => (string) ($order->client?->name ?? '—'),
+            ],
+            url: $this->orderUrl($order),
+        );
+
+        foreach ($this->shortagesFor($order) as [$material, $missing]) {
+            $this->notifications->notify(
+                $tenant,
+                NotificationEvents::STOCK_SHORTAGE_FOR_ORDER,
+                $this->shortagePayload($order->number, $material->name, $missing, $material->unit),
+                dedupKey: 'stock.shortage:'.$order->id.':'.$material->id.':'.$this->today($tenant),
+                url: $this->orderUrl($order),
+            );
+        }
+
+        $this->notifyLowMargin($tenant, $order);
+    }
+
+    /**
+     * The planned margin below the threshold of the workspace (spec §15.2):
+     * the event goes only to the users with a financial right (§15.1.4).
+     */
+    protected function notifyLowMargin(Tenant $tenant, Order $order): void
+    {
+        $revenue = $this->total($order);
+
+        if ($revenue <= 0) {
+            return;
+        }
+
+        $marginPercent = (($revenue - $this->planCost($order)) / $revenue) * 100;
+
+        if ($marginPercent >= $this->settings->lowMarginThresholdPercent($tenant)) {
+            return;
+        }
+
+        $this->notifications->notify(
+            $tenant,
+            NotificationEvents::ORDER_MARGIN_LOW,
+            [
+                'number' => $order->number,
+                'margin_percent' => $this->formatQty(round($marginPercent, 1)),
+            ],
+            dedupKey: 'order.margin_low:'.$order->id.':'.$this->today($tenant),
+            url: $this->orderUrl($order),
+        );
+    }
+
+    /**
+     * The shortage of the materials under the order (spec §15.3): the need
+     * is the composition × the qty of the positions, the available stock is
+     * minus the need of the other open orders with an earlier term (the soft
+     * reserve — nothing is blocked physically). The orders without a term do
+     * not reserve anything.
+     *
+     * @return Collection<int, array{0: Material, 1: float}> the material and the missing quantity
+     */
+    public function shortagesFor(Order $order): Collection
+    {
+        $reserved = $this->reservedByOthers($order);
+
+        return $this->requiredMaterials($order)
+            ->map(function (array $entry) use ($reserved): array {
+                /** @var Material $material */
+                [$material, $need] = $entry;
+
+                $available = max((float) $material->stock_qty - ($reserved[$material->id] ?? 0.0), 0.0);
+                $missing = $need - $available;
+
+                return [$material, max($missing, 0.0)];
+            })
+            ->filter(fn (array $entry) => $entry[1] > 0)
+            ->values();
+    }
+
+    /**
+     * The need by material of the other open orders (the materials are not
+     * written off, the status is not final) with an earlier term.
+     *
+     * @return array<int, float>
+     */
+    protected function reservedByOthers(Order $order): array
+    {
+        if ($order->due_date === null) {
+            return [];
+        }
+
+        $reserved = [];
+
+        $others = Order::query()
+            ->where('tenant_id', $order->tenant_id)
+            ->whereKeyNot($order->getKey())
+            ->whereDate('due_date', '<', $order->due_date)
+            ->whereHas('status', fn ($query) => $query->where('is_final', false))
+            ->whereDoesntHave('costFacts')
+            ->whereDoesntHave('writeoffMovements')
+            ->with('items.product.lines')
+            ->get();
+
+        foreach ($others as $other) {
+            foreach ($other->items as $item) {
+                foreach ($item->product?->lines ?? [] as $line) {
+                    if ($line->line_type === ProductLine::TYPE_MATERIAL && $line->material_id !== null) {
+                        $reserved[$line->material_id] = ($reserved[$line->material_id] ?? 0.0)
+                            + (float) $item->qty * (float) $line->qty;
+                    }
+                }
+            }
+        }
+
+        return $reserved;
     }
 
     /**
@@ -128,6 +268,9 @@ class OrderService
             'items' => $count,
         ]);
 
+        // The plan is edited — the margin is checked once more (spec §15.2).
+        $this->notifyLowMargin($order->tenant, $order);
+
         return $order->refresh();
     }
 
@@ -159,6 +302,31 @@ class OrderService
             'status' => ['old' => $old?->name, 'new' => $status->name],
             'warnings' => $warnings,
         ]);
+
+        // The notification of the transition (spec §15.2): only when the
+        // status has the flag on; the assignee gets it about HIS order.
+        if ($status->notify) {
+            $this->notifications->notify(
+                $order->tenant,
+                NotificationEvents::ORDER_STATUS_CHANGED,
+                [
+                    'number' => $order->number,
+                    'old_status' => (string) ($old?->name ?? '—'),
+                    'new_status' => (string) $status->name,
+                ],
+                url: $this->orderUrl($order),
+                recipient: $order->assignee_id === null ? null : User::find($order->assignee_id),
+            );
+        }
+
+        // The message to the client at the issue (spec §5 rule 5): a stub in
+        // the MVP — the clients are out of scope (§15.8, DECISIONS).
+        if ($status->is_final) {
+            Log::info('client-notify-stub', [
+                'order' => $order->number,
+                'status' => $status->name,
+            ]);
+        }
 
         return ['order' => $order, 'warnings' => $warnings];
     }
@@ -405,20 +573,42 @@ class OrderService
         }
 
         $warnings = [];
+        $shortages = [];
 
         foreach ($this->requiredMaterials($order) as [$material, $qty]) {
             $writtenOff = $this->stock->writeoff($material, $qty, $user->id, $order->id);
 
             if ($writtenOff < $qty) {
+                $missing = $qty - $writtenOff;
+
                 $warnings[] = __('Материал «:name»: не хватило :qty :unit', [
                     'name' => $material->name,
-                    'qty' => $this->formatQty($qty - $writtenOff),
+                    'qty' => $this->formatQty($missing),
                     'unit' => $material->unit,
                 ]);
+
+                $shortages[] = [$material, $missing];
             }
         }
 
         $this->recordOperationFacts($order, $user);
+
+        // The shortage at the write-off is a message too (spec §15.2): the
+        // gathered shortages become the notifications, without a second pass.
+        foreach ($shortages as [$material, $missing]) {
+            $this->notifications->notify(
+                $order->tenant,
+                NotificationEvents::STOCK_WRITEOFF_SHORTAGE,
+                [
+                    'number' => $order->number,
+                    'name' => $material->name,
+                    'qty' => $this->formatQty($missing),
+                    'unit' => $material->unit,
+                ],
+                dedupKey: 'stock.writeoff_shortage:'.$order->id.':'.$material->id,
+                url: $this->orderUrl($order),
+            );
+        }
 
         return $warnings;
     }
@@ -580,5 +770,32 @@ class OrderService
     protected function formatQty(float $qty): string
     {
         return rtrim(rtrim(number_format($qty, 3, '.', ''), '0'), '.');
+    }
+
+    /**
+     * The payload of the shortage of one material (spec §15.3): «Под заказ
+     * №N не хватает X ед {материал}».
+     *
+     * @return array{number: string, name: string, qty: string, unit: string}
+     */
+    protected function shortagePayload(string $orderNumber, string $name, float $qty, string $unit): array
+    {
+        return [
+            'number' => $orderNumber,
+            'name' => $name,
+            'qty' => $this->formatQty($qty),
+            'unit' => $unit,
+        ];
+    }
+
+    protected function orderUrl(Order $order): string
+    {
+        return route('orders.show', $order);
+    }
+
+    /** The local date of the workspace — the part of the dedup keys. */
+    protected function today(Tenant $tenant): string
+    {
+        return $this->settings->now($tenant)->toDateString();
     }
 }

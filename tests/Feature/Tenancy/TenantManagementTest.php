@@ -25,7 +25,7 @@ class TenantManagementTest extends TestCase
 
         $this->assertNotNull($tenant);
         $this->assertSame('metalworking', $tenant->industry_preset);
-        $this->assertSame('start', $tenant->plan);
+        $this->assertSame('starter', $tenant->plan);
 
         $membership = $user->memberships()->first();
         $this->assertNotNull($membership);

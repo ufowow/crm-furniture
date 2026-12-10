@@ -5,6 +5,8 @@ use App\Http\Controllers\ClientController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\MaterialController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\NotificationPrefsController;
 use App\Http\Controllers\OperationController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\ProductController;
@@ -13,6 +15,8 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\TaskController;
+use App\Http\Controllers\TelegramLinkController;
+use App\Http\Controllers\TelegramWebhookController;
 use App\Http\Controllers\Tenant\EmployeeController;
 use App\Http\Controllers\Tenant\InvitationController;
 use App\Http\Controllers\Tenant\RoleController;
@@ -26,6 +30,11 @@ Route::get('/', function () {
 Route::get('/dashboard', DashboardController::class)
     ->middleware(['auth', 'verified'])
     ->name('dashboard');
+
+// The webhook of Telegram (spec §15.7): outside of the auth, the secret of
+// the header is checked in the controller; the answer is always 200.
+Route::post('/telegram/webhook', TelegramWebhookController::class)
+    ->name('telegram.webhook');
 
 // Workspace selection is a personal action of the user, it is not gated by permissions.
 Route::middleware('auth')->group(function () {
@@ -202,6 +211,25 @@ Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+
+    // The personal cabinet (spec §15.4, §15.5): the linking of the bot and
+    // the subscriptions. The profile of the user — without a workspace right;
+    // the modes belong to the active workspace.
+    Route::post('/telegram/link', [TelegramLinkController::class, 'store'])->name('telegram.link');
+    Route::delete('/telegram/link', [TelegramLinkController::class, 'destroy'])->name('telegram.unlink');
+
+    Route::get('/notification-prefs', [NotificationPrefsController::class, 'index'])->name('notification-prefs.index');
+    Route::patch('/notification-prefs', [NotificationPrefsController::class, 'update'])->name('notification-prefs.update');
+
+    // The journal of the notifications (spec §15.7): why a message did not
+    // come. The whole workspace — for the administrators, otherwise the own
+    // records.
+    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+
+    // The tariff (spec §10): the owner switches it by hand until the
+    // question of the payment is solved (open question 14.5).
+    Route::patch('/settings/tariff', [SettingsController::class, 'updateTariff'])
+        ->middleware('can:settings.manage')->name('settings.tariff');
 });
 
 Route::get('/invite/{membership}/accept', [InvitationController::class, 'show'])

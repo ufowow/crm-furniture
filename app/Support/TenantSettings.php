@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Tenant;
+use Illuminate\Support\Carbon;
 
 /**
  * Workspace calculation settings (spec §4.1 tenants.settings, §5 formulas).
@@ -24,6 +25,9 @@ class TenantSettings
 
     /** Price rounding step in kopecks: 5000 = 50 ₽. */
     public const DEFAULT_ROUNDING_STEP = 5000;
+
+    /** The workspace time zone: the scheduler and the quiet hours (spec §15.4). */
+    public const DEFAULT_TIMEZONE = 'Europe/Moscow';
 
     public function __construct(protected TenantContext $context) {}
 
@@ -64,6 +68,36 @@ class TenantSettings
     public function roundingStep(?Tenant $tenant = null): int
     {
         return (int) ($this->settings($tenant)['rounding_step'] ?? self::DEFAULT_ROUNDING_STEP);
+    }
+
+    /**
+     * The deviation of a price change that raises the alert (spec §5 rule 10,
+     * §15.2): null — the alert is off.
+     */
+    public function priceAlertPercent(?Tenant $tenant = null): ?float
+    {
+        $value = $this->settings($tenant)['price_alert_percent'] ?? null;
+
+        return $value === null ? null : (float) $value;
+    }
+
+    /**
+     * Time zone of the workspace (spec §15.4): the schedule of the digests
+     * and the borders of the quiet hours.
+     */
+    public function timeZone(?Tenant $tenant = null): string
+    {
+        $value = $this->settings($tenant)['timezone'] ?? null;
+
+        return is_string($value) && $value !== '' ? $value : self::DEFAULT_TIMEZONE;
+    }
+
+    /**
+     * The «now» of the workspace: the local date and time of its time zone.
+     */
+    public function now(?Tenant $tenant = null): Carbon
+    {
+        return Carbon::now($this->timeZone($tenant));
     }
 
     /**

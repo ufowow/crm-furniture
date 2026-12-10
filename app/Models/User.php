@@ -67,6 +67,14 @@ class User extends Authenticatable
     }
 
     /**
+     * The one-time tokens of the bot linking (spec §15.5).
+     */
+    public function linkTokens(): HasMany
+    {
+        return $this->hasMany(TelegramLinkToken::class);
+    }
+
+    /**
      * Role of the user in the given tenant (null for members without a role).
      */
     public function roleInTenant(int $tenantId): ?Role

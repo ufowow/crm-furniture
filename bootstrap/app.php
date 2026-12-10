@@ -19,6 +19,12 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->web(append: [EnsureTenantSelected::class]);
 
+        // The webhook of Telegram (spec §15.7) comes without a session and
+        // without the CSRF token — the secret of the header protects it.
+        $middleware->validateCsrfTokens(except: [
+            'telegram/webhook',
+        ]);
+
         // The active workspace must be known before the route bindings,
         // otherwise `{order}` of another workspace resolves (spec §3,
         // criterion 11.7).

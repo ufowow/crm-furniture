@@ -24,7 +24,7 @@ class PlanMigrationTest extends TestCase
         // positions, no `order_cost_facts`/`price_changes`, no `unit_cost`.
         // Step 7: the five migrations of the stage 6.5 and the three of the
         // stage 7 (custom field defs, assets, orders.asset_id).
-        Artisan::call('migrate:rollback', ['--step' => 7]);
+        Artisan::call('migrate:rollback', ['--step' => 8]);
 
         $this->assertTrue(Schema::hasColumn('order_items', 'cost_snapshot'));
         $this->assertFalse(Schema::hasTable('order_cost_facts'));
@@ -138,9 +138,9 @@ class PlanMigrationTest extends TestCase
     public function test_rollback_restores_the_v01_shape(): void
     {
         // The window of the stage 6.5 rollback: see the comment in the first test.
-        Artisan::call('migrate:rollback', ['--step' => 7]);
+        Artisan::call('migrate:rollback', ['--step' => 8]);
         Artisan::call('migrate');
-        Artisan::call('migrate:rollback', ['--step' => 7]);
+        Artisan::call('migrate:rollback', ['--step' => 8]);
 
         // The snapshot is back, filled from the plan (the closest equivalent).
         $this->assertTrue(Schema::hasColumn('order_items', 'cost_snapshot'));

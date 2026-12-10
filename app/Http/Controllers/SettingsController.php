@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\ResolvesWorkspace;
 use App\Models\CustomFieldDef;
 use App\Models\Tenant;
+use App\Services\LimitService;
 use App\Support\TenantContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -33,6 +35,7 @@ class SettingsController extends Controller
 
         $fieldDefs = $tenant->customFieldDefs()->orderBy('position')->orderBy('id')->get();
         $editId = $request->integer('field');
+        $limits = app(LimitService::class);
 
         return view('settings.index', [
             'tenant' => $tenant,
@@ -41,6 +44,11 @@ class SettingsController extends Controller
             'fieldDefs' => $fieldDefs,
             // ?field=ID opens the editor of one definition.
             'editingField' => $editId > 0 ? $fieldDefs->firstWhere('id', $editId) : null,
+            // The tariff (spec §10): the rows of the config and the current
+            // consumption against the limits of the current tariff.
+            'plans' => config('tariffs.plans'),
+            'usageUsers' => $limits->usage($tenant, LimitService::USERS),
+            'usageOrders' => $limits->usage($tenant, LimitService::ORDERS_PER_MONTH),
         ]);
     }
 
@@ -88,6 +96,28 @@ class SettingsController extends Controller
         $tenant->update(['settings' => $settings]);
 
         return redirect()->route('settings.edit')->with('success', __('Настройки расчёта сохранены.'));
+    }
+
+    /**
+     * The tariff of the workspace (spec §10): the key of `config/tariffs.php`.
+     * The payment is not made yet (the open question 14.5) — the owner
+     * switches the tariff by hand, the limits come from the config.
+     */
+    public function updateTariff(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenant = $this->requireTenant();
+
+        $data = $request->validate([
+            'plan' => ['required', 'in:'.implode(',', array_keys(config('tariffs.plans')))],
+        ]);
+
+        $tenant->update(['plan' => $data['plan']]);
+
+        if ($request->wantsJson()) {
+            return response()->json(['data' => ['plan' => $tenant->plan]]);
+        }
+
+        return redirect()->route('settings.edit')->with('success', __('Тариф сохранён.'));
     }
 
     /**

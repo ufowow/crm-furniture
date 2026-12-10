@@ -11,7 +11,10 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 class TenantFactory extends Factory
 {
     /**
-     * Define the model's default state.
+     * Define the model's default state. The tariff of the tests is the top
+     * one: the workspaces of the tests have several members and roles of
+     * their own — the limits of «Старт» would break every scenario (see
+     * DECISIONS). The production default is «starter» (migration).
      *
      * @return array<string, mixed>
      */
@@ -19,7 +22,7 @@ class TenantFactory extends Factory
     {
         return [
             'name' => fake()->company(),
-            'plan' => 'start',
+            'plan' => 'ceh',
             'settings' => [],
         ];
     }

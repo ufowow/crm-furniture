@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Tenant;
 use App\Http\Controllers\Controller;
 use App\Models\Membership;
 use App\Models\User;
+use App\Services\LimitService;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,10 +19,14 @@ use Illuminate\View\View;
 
 class InvitationController extends Controller
 {
-    public function __construct(protected TenantContext $context) {}
+    public function __construct(
+        protected TenantContext $context,
+        protected LimitService $limits,
+    ) {}
 
     /**
      * Invite an employee by email or phone, optionally with a role (spec §6.5).
+     * The invited member occupies a seat of the tariff (spec §10).
      */
     public function store(Request $request): RedirectResponse
     {
@@ -30,6 +35,8 @@ class InvitationController extends Controller
         if (! $tenant) {
             return redirect()->route('tenant.select');
         }
+
+        $this->limits->assertAllowed($tenant, LimitService::USERS);
 
         $data = $request->validate([
             'email' => ['nullable', 'required_without:phone', 'string', 'email', 'max:255'],

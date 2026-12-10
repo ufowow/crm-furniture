@@ -12,7 +12,10 @@ use Illuminate\Validation\ValidationException;
 
 class RoleService
 {
-    public function __construct(protected AuditLogger $audit) {}
+    public function __construct(
+        protected AuditLogger $audit,
+        protected LimitService $limits,
+    ) {}
 
     /**
      * Role presets created with every new workspace (spec §6.4).
@@ -89,12 +92,15 @@ class RoleService
     }
 
     /**
-     * Create a regular (editable) role.
+     * Create a regular (editable) role. The own roles are a feature of the
+     * «Цех» tariff (spec §10) — the check comes from the config of limits.
      *
      * @param  array<string, string>  $permissions  code => scope
      */
     public function create(Tenant $tenant, string $name, array $permissions): Role
     {
+        $this->limits->assertAllowed($tenant, LimitService::CUSTOM_ROLES);
+
         $role = $this->store($tenant, $name, $permissions);
 
         $this->audit->log('role.created', 'role', $role->id, ['name' => $name, 'permissions' => $role->permissions()]);
@@ -103,12 +109,15 @@ class RoleService
     }
 
     /**
-     * Copy a role: the copy is editable and remembers its source.
+     * Copy a role: the copy is editable and remembers its source. A copy is
+     * an own role as well — the same limit of the tariff.
      *
      * @param  array<string, string>|null  $permissions  null — copy the source permissions
      */
     public function copy(Role $source, string $name, ?array $permissions = null): Role
     {
+        $this->limits->assertAllowed($source->tenant, LimitService::CUSTOM_ROLES);
+
         $role = $this->store($source->tenant, $name, $permissions ?? $source->permissions());
         $role->update(['based_on_preset' => $source->id]);
 

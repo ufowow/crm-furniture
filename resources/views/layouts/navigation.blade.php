@@ -45,6 +45,10 @@
                 <x-dropdown-link :href="route('profile.edit')">
                     Профиль
                 </x-dropdown-link>
+                {{-- Личный кабинет уведомлений (спека §15.4): личный раздел, не тенантный — рядом с профилем --}}
+                <x-dropdown-link :href="route('notification-prefs.index')">
+                    Уведомления
+                </x-dropdown-link>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
                     <x-dropdown-link :href="route('logout')"
@@ -87,6 +91,15 @@
            class="flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-800 dark:hover:text-gray-200 transition ease-in-out duration-150">
             <x-nav-icon name="settings" class="h-5 w-5 shrink-0" />
             Профиль
+        </a>
+        {{-- Личный кабинет уведомлений (спека §15.4): в блоке пользователя, не в тенантных пунктах сайдбара --}}
+        <a href="{{ route('notification-prefs.index') }}"
+           class="flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition ease-in-out duration-150
+                  {{ request()->routeIs('notification-prefs.*')
+                      ? 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
+                      : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-800 dark:hover:text-gray-200' }}">
+            <x-nav-icon name="notifications" class="h-5 w-5 shrink-0" />
+            Уведомления
         </a>
         <form method="POST" action="{{ route('logout') }}">
             @csrf

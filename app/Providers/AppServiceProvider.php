@@ -6,6 +6,8 @@ use App\Models\Document;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Telegram\HttpTelegramTransport;
+use App\Services\Telegram\TelegramTransport;
 use App\Support\PermissionCatalog;
 use App\Support\TenantContext;
 use Illuminate\Contracts\Auth\Access\Gate;
@@ -20,6 +22,11 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(TenantContext::class);
+
+        // The transport of Telegram (spec §15.7): the Bot API over the Http
+        // facade. The tests replace the binding with a fake — the same
+        // pattern as CostingStrategy.
+        $this->app->singleton(TelegramTransport::class, HttpTelegramTransport::class);
     }
 
     /**

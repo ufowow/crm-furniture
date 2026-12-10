@@ -323,6 +323,77 @@
                     </form>
                 </div>
             </div>
+
+            {{-- Блок «Тариф» (спека §10): лимиты — строки config/tariffs.php, смена вручную (вопрос 14.5 открыт).
+                 Переход на меньший тариф не блокируем: лимиты проверяются при действии (LimitService), не здесь. --}}
+            <div class="p-4 sm:p-8 bg-white dark:bg-gray-800 shadow sm:rounded-lg">
+                <h3 class="font-semibold text-lg text-gray-900 dark:text-gray-100">{{ __('Тариф') }}</h3>
+
+                @php
+                    // Потребление против лимитов текущего тарифа; null — «без лимита».
+                    $currentPlan = $plans[$tenant->plan] ?? [];
+                    $currentUsers = $currentPlan['max_users'] ?? null;
+                    $currentOrders = $currentPlan['max_orders_per_month'] ?? null;
+                    // «до 1 пользователя», «до 3 пользователей» — как в сообщениях LimitService.
+                    $usersWord = fn (int $limit) => $limit % 10 === 1 && $limit % 100 !== 11 ? 'пользователя' : 'пользователей';
+                    $planLimits = fn (array $plan) => collect([
+                        array_key_exists('max_users', $plan) ? __('до :n :word', ['n' => $plan['max_users'], 'word' => $usersWord($plan['max_users'])]) : null,
+                        // Лимит может быть null — «без лимита»: isset() тут не годится.
+                        array_key_exists('max_orders_per_month', $plan)
+                            ? ($plan['max_orders_per_month'] === null ? __('без лимита заказов') : __('до :n заказов в месяц', ['n' => $plan['max_orders_per_month']]))
+                            : null,
+                        ! empty($plan['allow_custom_roles']) ? __('свои роли') : null,
+                    ])->filter()->implode(' · ');
+                @endphp
+
+                <div class="mt-3 grid gap-2 text-sm text-gray-700 dark:text-gray-300 sm:grid-cols-2">
+                    <p>
+                        {{ __('Пользователей: :used из :limit', ['used' => $usageUsers, 'limit' => $currentUsers ?? '—']) }}
+                    </p>
+                    <p>
+                        @if ($currentOrders === null)
+                            {{ __('Заказов в этом месяце: :used — без лимита', ['used' => $usageOrders]) }}
+                        @else
+                            {{ __('Заказов в этом месяце: :used из :limit', ['used' => $usageOrders, 'limit' => $currentOrders]) }}
+                        @endif
+                    </p>
+                </div>
+
+                <form method="POST" action="{{ route('settings.tariff') }}" class="mt-4">
+                    @csrf
+                    @method('PATCH')
+
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        @foreach ($plans as $key => $plan)
+                            <label class="flex cursor-pointer flex-col gap-1 rounded-lg border p-4 transition
+                                          {{ old('plan', $tenant->plan) === $key
+                                              ? 'border-indigo-500 bg-indigo-50 dark:bg-gray-900'
+                                              : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-500' }}">
+                                <span class="flex items-center gap-2">
+                                    <input type="radio" name="plan" value="{{ $key }}" @checked(old('plan', $tenant->plan) === $key)
+                                           class="text-indigo-600 focus:ring-indigo-500" />
+                                    <span class="font-medium text-gray-900 dark:text-gray-100">{{ $plan['name'] }}</span>
+
+                                    @if ($key === $tenant->plan)
+                                        <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
+                                            {{ __('текущий') }}
+                                        </span>
+                                    @endif
+                                </span>
+
+                                <span class="text-sm text-gray-700 dark:text-gray-300">{{ $plan['price'] }}</span>
+                                <span class="text-xs text-gray-500 dark:text-gray-400">{{ $planLimits($plan) }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+
+                    <x-input-error :messages="$errors->get('plan')" class="mt-2" />
+
+                    <div class="mt-4">
+                        <x-primary-button>{{ __('Сменить тариф') }}</x-primary-button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 </x-app-layout>

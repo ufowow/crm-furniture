@@ -36,7 +36,9 @@ class TenantController extends Controller
             'industry_preset' => ['nullable', 'in:'.implode(',', array_keys(Tenant::INDUSTRY_PRESETS))],
         ]);
 
-        $tenant = Tenant::create($validated);
+        // The tariff of the new workspace (spec §10): the default key of the
+        // config of tariffs — «Старт».
+        $tenant = Tenant::create($validated + ['plan' => config('tariffs.default')]);
 
         // The context goes first: the sample materials of the preset write
         // their purchase movements into this workspace.

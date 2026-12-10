@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\AuditLogger;
+use App\Support\NotificationEvents;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -14,7 +15,10 @@ use Illuminate\Validation\ValidationException;
  */
 class TaskService
 {
-    public function __construct(protected AuditLogger $audit) {}
+    public function __construct(
+        protected AuditLogger $audit,
+        protected NotificationService $notifications,
+    ) {}
 
     /**
      * @param  User|null  $assignee  null — the task is free, any executor can take it
@@ -96,6 +100,7 @@ class TaskService
 
     /**
      * Assign an executor (the managers right `tasks.assign`, spec §6.3).
+     * The assignee gets the message about HIS task (spec §15.2).
      */
     public function assign(Task $task, User $assignee, User $user): Task
     {
@@ -114,6 +119,25 @@ class TaskService
             'old_assignee_id' => $old,
             'new_assignee_id' => $assignee->id,
         ]);
+
+        // A reassignment to the same person is not a new event.
+        if ((int) $old !== (int) $assignee->id) {
+            $order = $task->order;
+
+            $this->notifications->notify(
+                $order->tenant,
+                NotificationEvents::TASK_ASSIGNED,
+                [
+                    'title' => $task->title,
+                    'number' => $order->number,
+                ],
+                url: route('orders.show', $order),
+                recipient: $assignee,
+                // The task is personal: the audience with the 'all' scope
+                // does not get it, only the assignee (§15.2).
+                audience: false,
+            );
+        }
 
         return $task;
     }

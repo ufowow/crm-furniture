@@ -11,6 +11,46 @@ services:
       redis:
         condition: service_started
 
+  # The worker of the queue (spec §15.7.3): the Telegram messages leave only
+  # through it, never in the request.
+  queue:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    volumes:
+      - ./:/var/www/html
+    command: php artisan queue:work database --tries=3
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The scheduler: the digests and the reminders by the time zone of each
+  # workspace (spec §15.7.4).
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    volumes:
+      - ./:/var/www/html
+    command: php artisan schedule:work
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Long polling of the bot updates: a dev-only substitute for the webhook,
+  # which needs a public HTTPS host (see DECISIONS 119). In production the
+  # service is disabled and POST /telegram/webhook is used instead.
+  telegram-poll:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    volumes:
+      - ./:/var/www/html
+    command: php artisan telegram:poll
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   nginx:
     image: nginx:1.27-alpine
     ports:

@@ -33,6 +33,7 @@ class OrderStatus extends Model
         'is_initial',
         'is_final',
         'triggers',
+        'notify',
     ];
 
     /**
@@ -46,6 +47,7 @@ class OrderStatus extends Model
             'position' => 'integer',
             'is_initial' => 'boolean',
             'is_final' => 'boolean',
+            'notify' => 'boolean',
             'triggers' => 'array',
         ];
     }
