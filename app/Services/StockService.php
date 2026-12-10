@@ -3,22 +3,35 @@
 namespace App\Services;
 
 use App\Models\Material;
+use App\Models\PriceChange;
 use App\Models\StockMovement;
 use App\Models\Tenant;
+use App\Services\Costing\CostingStrategyFactory;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Stock movements (spec §4.2, §5 rule 3): a movement is written together
- * with the resulting material stock, in one transaction.
+ * Stock movements (spec §4.2, §5 rules 3 and 9): a movement is written
+ * together with the resulting material stock, in one transaction. Every
+ * movement keeps its unit price (`unit_cost`), the write-off price comes from
+ * the costing strategy (addendum №1 §2.6).
  */
 class StockService
 {
+    public function __construct(
+        protected CostingStrategyFactory $strategies,
+        protected PriceChangeService $priceChanges,
+    ) {}
+
     /**
-     * Incoming delivery of a material (reason `purchase`).
+     * Incoming delivery of a material (reason `purchase`, spec §5 rule 9).
+     * The price of the movement is the price of the delivery; without it (the
+     * old form) — the current reference price (an accepted assumption). With
+     * the toggle on (the default) the reference price becomes the price of
+     * the delivery — the last purchase price — with a `price_changes` entry.
      */
-    public function receive(Material $material, float $qty, ?int $userId = null): StockMovement
+    public function receive(Material $material, float $qty, ?int $userId = null, ?int $unitPrice = null, bool $updatePrice = true): StockMovement
     {
         if ($qty <= 0) {
             throw ValidationException::withMessages([
@@ -26,7 +39,15 @@ class StockService
             ]);
         }
 
-        return $this->move($material, $qty, StockMovement::REASON_PURCHASE, $userId);
+        $unitCost = $unitPrice ?? (int) $material->price;
+
+        $movement = $this->move($material, $qty, StockMovement::REASON_PURCHASE, $userId, unitCost: $unitCost);
+
+        if ($updatePrice) {
+            $this->priceChanges->apply($material, $unitCost, PriceChange::SOURCE_RECEIPT, $userId);
+        }
+
+        return $movement;
     }
 
     /**
@@ -57,7 +78,9 @@ class StockService
     /**
      * Order write-off (reason `order_writeoff`, spec §5 rule 2): the stock is
      * allowed to go down to zero only — a shortage is not written off, the
-     * caller reports it as a warning and does not block the order.
+     * caller reports it as a warning and does not block the order. The price
+     * of the write-off comes from the costing strategy (addendum №1 §2.6) and
+     * is copied into the movement.
      *
      * @return float the quantity actually written off
      */
@@ -69,7 +92,9 @@ class StockService
             return 0.0;
         }
 
-        $this->move($material, -$writtenOff, StockMovement::REASON_ORDER_WRITEOFF, $userId, orderId: $orderId);
+        $unitCost = $this->strategies->for($material->tenant)->unitPrice($material);
+
+        $this->move($material, -$writtenOff, StockMovement::REASON_ORDER_WRITEOFF, $userId, orderId: $orderId, unitCost: $unitCost);
 
         return $writtenOff;
     }
@@ -87,15 +112,16 @@ class StockService
             ->get();
     }
 
-    protected function move(Material $material, float $qty, string $reason, ?int $userId, ?string $comment = null, ?int $orderId = null): StockMovement
+    protected function move(Material $material, float $qty, string $reason, ?int $userId, ?string $comment = null, ?int $orderId = null, ?int $unitCost = null): StockMovement
     {
-        return DB::transaction(function () use ($material, $qty, $reason, $userId, $comment, $orderId): StockMovement {
+        return DB::transaction(function () use ($material, $qty, $reason, $userId, $comment, $orderId, $unitCost): StockMovement {
             $material->increment('stock_qty', $qty);
 
             return $material->movements()->create([
                 'qty' => $qty,
                 'reason' => $reason,
                 'order_id' => $orderId,
+                'unit_cost' => $unitCost,
                 'created_by' => $userId,
                 'comment' => $comment,
             ]);

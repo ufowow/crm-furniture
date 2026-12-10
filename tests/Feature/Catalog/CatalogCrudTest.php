@@ -4,11 +4,15 @@ namespace Tests\Feature\Catalog;
 
 use App\Models\Client;
 use App\Models\Material;
+use App\Models\Operation;
 use App\Models\Product;
+use App\Models\ProductLine;
 use App\Models\StockMovement;
+use App\Services\CostCalculator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\CreatesOrders;
 use Tests\Concerns\CreatesWorkspace;
 use Tests\TestCase;
 
@@ -17,7 +21,16 @@ use Tests\TestCase;
  */
 class CatalogCrudTest extends TestCase
 {
-    use CreatesWorkspace, RefreshDatabase;
+    use CreatesOrders, CreatesWorkspace, RefreshDatabase;
+
+    private CostCalculator $calculator;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->calculator = app(CostCalculator::class);
+    }
 
     public function test_client_is_created_updated_and_soft_deleted(): void
     {
@@ -152,29 +165,37 @@ class CatalogCrudTest extends TestCase
     {
         [$owner, $tenant] = $this->createWorkspace();
         $material = Material::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Труба 40×40', 'price' => 100000, 'unit' => 'м']);
+        $work = $this->workOperation($tenant);
 
         $this->actAsMember($owner, $tenant)
             ->postJson('/products', [
                 'name' => 'Кресло',
                 'description' => 'Каркас из трубы',
-                'labor_hours' => 2,
                 'markup_percent' => 30,
                 'materials' => [['material_id' => $material->id, 'qty' => 2]],
+                'operations' => [['operation_id' => $work->id, 'qty' => 2]],
             ])
             ->assertCreated()
             ->assertJsonPath('data.name', 'Кресло')
+            // (2000 ₽ материала + 2000 ₽ работы) × 1.1
             ->assertJsonPath('data.cost', 440000)
             ->assertJsonPath('data.price', 575000);
 
         $product = Product::query()->where('tenant_id', $tenant->id)->sole();
-        $this->assertSame([$material->id], $product->materials()->pluck('materials.id')->all());
-        $this->assertSame(2.0, (float) $product->materials()->first()->pivot->qty);
+        $this->assertSame([$material->id], $product->materialLines()->pluck('material_id')->all());
+        $this->assertSame(2.0, (float) $product->materialLines()->first()->qty);
+        $this->assertSame([$work->id], $product->operationLines()->pluck('operation_id')->all());
+        $this->assertSame(2.0, (float) $product->operationLines()->first()->qty);
+        // Materials come first in the card, the operation follows them.
+        $this->assertSame([0, 1], $product->lines()->pluck('position')->all());
 
         $item = $this->actAsMember($owner, $tenant)->getJson('/products')->assertOk()->json('data.0');
 
-        $this->assertSame('Труба 40×40', $item['composition'][0]['name']);
-        $this->assertEquals(2.0, $item['composition'][0]['qty']);
-        $this->assertSame(200000, $item['composition'][0]['cost']);
+        $this->assertSame('Труба 40×40', $item['materials'][0]['name']);
+        $this->assertEquals(2.0, $item['materials'][0]['qty']);
+        $this->assertSame(200000, $item['materials'][0]['cost']);
+        $this->assertSame('Работа', $item['operations'][0]['name']);
+        $this->assertSame(200000, $item['operations'][0]['cost']);
         $this->assertSame(575000, $item['price']);
     }
 
@@ -190,23 +211,26 @@ class CatalogCrudTest extends TestCase
         $frame = Material::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Труба 40×40', 'price' => 100000]);
         $paint = Material::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Краска', 'price' => 5000]);
 
+        $work = $this->workOperation($tenant);
+
         $response = $this->actAsMember($owner, $tenant)
             ->post('/products', [
                 'name' => 'Стол',
-                'labor_hours' => 1,
                 'markup_percent' => 30,
                 'materials' => [
                     ['material_id' => $frame->id, 'qty' => 2],
                     ['material_id' => $paint->id, 'qty' => 0.5],
                 ],
+                'operations' => [['operation_id' => $work->id, 'qty' => '1']],
             ]);
 
         $response->assertRedirect(route('products.index'));
 
         $product = Product::query()->where('tenant_id', $tenant->id)->sole();
         $this->assertSame('Стол', $product->name);
-        $this->assertSame(2, $product->materials()->count());
-        $this->assertSame(0.5, (float) $product->materials()->where('materials.id', $paint->id)->first()->pivot->qty);
+        $this->assertSame(2, $product->materialLines()->count());
+        $this->assertSame(0.5, (float) $product->materialLines()->where('material_id', $paint->id)->first()->qty);
+        $this->assertSame(1.0, (float) $product->operationLines()->where('operation_id', $work->id)->first()->qty);
     }
 
     public function test_product_composition_is_updated(): void
@@ -214,28 +238,66 @@ class CatalogCrudTest extends TestCase
         [$owner, $tenant] = $this->createWorkspace();
         $pipe = Material::factory()->create(['tenant_id' => $tenant->id, 'price' => 100000]);
         $paint = Material::factory()->create(['tenant_id' => $tenant->id, 'price' => 5000]);
+        $cutting = Operation::factory()->create(['tenant_id' => $tenant->id, 'price' => 20000]);
         $product = Product::factory()->create(['tenant_id' => $tenant->id]);
-        $product->materials()->attach($pipe->id, ['qty' => 1]);
+        $this->addMaterialLine($product, $pipe->id, 1);
 
         $this->actAsMember($owner, $tenant)
             ->patchJson("/products/{$product->id}", [
                 'name' => $product->name,
-                'labor_hours' => 0,
                 'materials' => [['material_id' => $pipe->id, 'qty' => 2], ['material_id' => $paint->id, 'qty' => 0.5]],
+                'operations' => [['operation_id' => $cutting->id, 'qty' => 3.4]],
             ])
             ->assertOk();
 
-        $product = $product->fresh('materials');
-        $this->assertSame(2, $product->materials->count());
-        $this->assertSame(200000 + 2500, $this->materialsCost($product));
+        // The composition is rebuilt in full: the old line is gone, the order is kept.
+        $product = $product->fresh(['lines.material', 'lines.operation']);
+        $this->assertSame(3, $product->lines->count());
+        $this->assertSame(200000 + 2500, $this->calculator->materialsCost($product));
+        $this->assertSame(68000, $this->calculator->operationsCost($product));
+        $this->assertSame([ProductLine::TYPE_MATERIAL, ProductLine::TYPE_MATERIAL, ProductLine::TYPE_OPERATION], $product->lines->pluck('line_type')->all());
+    }
+
+    public function test_product_with_a_fixed_price_keeps_the_price(): void
+    {
+        [$owner, $tenant] = $this->createWorkspace();
+        $material = Material::factory()->create(['tenant_id' => $tenant->id, 'price' => 100000]);
+        $work = $this->workOperation($tenant);
+
+        $this->actAsMember($owner, $tenant)
+            ->postJson('/products', [
+                'name' => 'Стол по договорной',
+                'price_mode' => 'fixed',
+                'fixed_price' => 300000,
+                'markup_percent' => 30,
+                'materials' => [['material_id' => $material->id, 'qty' => 2]],
+                'operations' => [['operation_id' => $work->id, 'qty' => 2]],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.price_mode', 'fixed')
+            // The fixed price is returned as is: no markup, no rounding (spec §4.2).
+            ->assertJsonPath('data.price', 300000)
+            ->assertJsonPath('data.cost', 440000);
+
+        $product = Product::query()->where('tenant_id', $tenant->id)->sole();
+        $this->assertSame('fixed', $product->price_mode);
+        $this->assertSame(300000, $product->fixed_price);
+    }
+
+    public function test_fixed_price_is_required_for_the_fixed_mode(): void
+    {
+        [$owner, $tenant] = $this->createWorkspace();
+
+        $this->actAsMember($owner, $tenant)
+            ->postJson('/products', ['name' => 'Стол', 'price_mode' => 'fixed'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('fixed_price');
     }
 
     public function test_markup_slider_recalculates_price_without_saving(): void
     {
         [$owner, $tenant] = $this->createWorkspace();
-        $material = Material::factory()->create(['tenant_id' => $tenant->id, 'price' => 100000]);
-        $product = Product::factory()->create(['tenant_id' => $tenant->id, 'labor_hours' => 2, 'markup_percent' => 30]);
-        $product->materials()->attach($material->id, ['qty' => 2]);
+        $product = $this->createPricedProduct($tenant)[0];
 
         // cost = 4400 ₽; × 1.1 = 4840 ₽ → rounded up to 4850 ₽
         $this->actAsMember($owner, $tenant)
@@ -250,16 +312,17 @@ class CatalogCrudTest extends TestCase
     {
         [$owner, $tenant] = $this->createWorkspace();
         $material = Material::factory()->create(['tenant_id' => $tenant->id, 'price' => 100000]);
+        $work = $this->workOperation($tenant);
 
         $this->actAsMember($owner, $tenant)
             ->postJson('/products/calculate', [
-                'labor_hours' => 1,
                 'materials' => [['material_id' => $material->id, 'qty' => 1.5]],
+                'operations' => [['operation_id' => $work->id, 'qty' => 1]],
                 'markup' => 20,
             ])
             ->assertOk()
-            ->assertJsonPath('data.materials', 150000)
-            ->assertJsonPath('data.labor', 100000)
+            ->assertJsonPath('data.materials_cost', 150000)
+            ->assertJsonPath('data.operations_cost', 100000)
             ->assertJsonPath('data.cost', 275000)
             ->assertJsonPath('data.price', 330000);
 
@@ -300,10 +363,5 @@ class CatalogCrudTest extends TestCase
 
         $this->assertSame(0, $material->movements()->count());
         $this->assertSame(0, Client::query()->count());
-    }
-
-    private function materialsCost(Product $product): int
-    {
-        return (int) $product->materials->sum(fn (Material $material) => (float) $material->pivot->qty * $material->price);
     }
 }

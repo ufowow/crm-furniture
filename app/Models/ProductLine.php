@@ -2,14 +2,21 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\Pivot;
 
-class ProductMaterial extends Pivot
+/**
+ * One row of the product composition (spec §4.2, addendum №1 §1.3): a
+ * material or an operation with its quantity. Exactly one of material_id and
+ * operation_id is filled. The tenant comes through the product.
+ */
+class ProductLine extends Model
 {
-    public $incrementing = true;
+    public const TYPE_MATERIAL = 'material';
 
-    protected $table = 'product_materials';
+    public const TYPE_OPERATION = 'operation';
+
+    protected $table = 'product_lines';
 
     /**
      * The attributes that are mass assignable.
@@ -18,8 +25,11 @@ class ProductMaterial extends Pivot
      */
     protected $fillable = [
         'product_id',
+        'line_type',
         'material_id',
+        'operation_id',
         'qty',
+        'position',
     ];
 
     /**
@@ -31,6 +41,7 @@ class ProductMaterial extends Pivot
     {
         return [
             'qty' => 'decimal:3',
+            'position' => 'integer',
         ];
     }
 
@@ -42,5 +53,10 @@ class ProductMaterial extends Pivot
     public function material(): BelongsTo
     {
         return $this->belongsTo(Material::class);
+    }
+
+    public function operation(): BelongsTo
+    {
+        return $this->belongsTo(Operation::class);
     }
 }

@@ -8,6 +8,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\RoleService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesOrders;
 use Tests\Concerns\CreatesWorkspace;
 use Tests\TestCase;
 
@@ -17,9 +18,9 @@ use Tests\TestCase;
  */
 class FinanceFieldsTest extends TestCase
 {
-    use CreatesWorkspace, RefreshDatabase;
+    use CreatesOrders, CreatesWorkspace, RefreshDatabase;
 
-    private const COST_KEYS = ['materials', 'labor', 'cost'];
+    private const COST_KEYS = ['materials_cost', 'operations_cost', 'cost'];
 
     private const PROFIT_KEYS = ['profit', 'margin'];
 
@@ -37,8 +38,8 @@ class FinanceFieldsTest extends TestCase
         }
 
         // Purchase prices are hidden in the composition as well.
-        $this->assertArrayNotHasKey('price', $item['composition'][0]);
-        $this->assertArrayNotHasKey('cost', $item['composition'][0]);
+        $this->assertArrayNotHasKey('price', $item['materials'][0]);
+        $this->assertArrayNotHasKey('cost', $item['materials'][0]);
     }
 
     public function test_products_view_cost_reveals_costs_but_not_profit(): void
@@ -56,11 +57,11 @@ class FinanceFieldsTest extends TestCase
             $this->assertArrayNotHasKey($key, $item);
         }
 
-        $this->assertSame(200000, $item['materials']);
-        $this->assertSame(200000, $item['labor']);
+        $this->assertSame(200000, $item['materials_cost']);
+        $this->assertSame(200000, $item['operations_cost']);
         $this->assertSame(440000, $item['cost']);
-        $this->assertSame(100000, $item['composition'][0]['price']);
-        $this->assertSame(200000, $item['composition'][0]['cost']);
+        $this->assertSame(100000, $item['materials'][0]['price']);
+        $this->assertSame(200000, $item['materials'][0]['cost']);
     }
 
     public function test_finance_view_profit_reveals_profit_without_costs(): void
@@ -161,18 +162,18 @@ class FinanceFieldsTest extends TestCase
     }
 
     /**
-     * materials = 2 × 1000 ₽ = 2000 ₽, labor = 2 × 1000 ₽, cost = 4400 ₽,
-     * price with 30 % markup = 5750 ₽ (rounded up to 50 ₽).
+     * materials = 2 × 1000 ₽ = 2000 ₽, operations = «Работа» 2 ч × 1000 ₽,
+     * cost = 4400 ₽, price with 30 % markup = 5750 ₽ (rounded up to 50 ₽).
      */
     private function productWithComposition(Tenant $tenant): Product
     {
         $material = Material::factory()->create(['tenant_id' => $tenant->id, 'price' => 100000]);
         $product = Product::factory()->create([
             'tenant_id' => $tenant->id,
-            'labor_hours' => 2,
             'markup_percent' => 30,
         ]);
-        $product->materials()->attach($material->id, ['qty' => 2]);
+        $this->addMaterialLine($product, $material->id, 2);
+        $this->addWorkLine($product, $tenant, 2);
 
         return $product;
     }

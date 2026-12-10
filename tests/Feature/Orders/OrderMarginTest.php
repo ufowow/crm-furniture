@@ -3,7 +3,6 @@
 namespace Tests\Feature\Orders;
 
 use App\Models\Order;
-use App\Models\Product;
 use App\Services\OrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\CreatesOrders;
@@ -42,14 +41,7 @@ class OrderMarginTest extends TestCase
     public function test_margin_below_the_threshold_is_low(): void
     {
         [$owner, $tenant] = $this->createWorkspace();
-        [, $material] = $this->createPricedProduct($tenant);
-        $cheap = Product::factory()->create([
-            'tenant_id' => $tenant->id,
-            'name' => 'Стол по себестоимости',
-            'labor_hours' => 2,
-            'markup_percent' => 0, // price = cost → margin 0 %
-        ]);
-        $cheap->materials()->attach($material->id, ['qty' => 2]);
+        $cheap = $this->cheapProduct($tenant); // price = cost → margin 0 %
 
         $order = $this->createOrder($owner, $tenant, [['product_id' => $cheap->id, 'qty' => 1]]);
 
@@ -60,14 +52,8 @@ class OrderMarginTest extends TestCase
     public function test_low_margin_is_shown_in_the_json_for_the_owner(): void
     {
         [$owner, $tenant] = $this->createWorkspace();
-        [$product, $material] = $this->createPricedProduct($tenant);
-        $cheap = Product::factory()->create([
-            'tenant_id' => $tenant->id,
-            'name' => 'Стол по себестоимости',
-            'labor_hours' => 2,
-            'markup_percent' => 0,
-        ]);
-        $cheap->materials()->attach($material->id, ['qty' => 2]);
+        [$product] = $this->createPricedProduct($tenant);
+        $cheap = $this->cheapProduct($tenant);
 
         $this->createOrder($owner, $tenant, [['product_id' => $product->id, 'qty' => 1]]);
         $lowOrder = $this->createOrder($owner, $tenant, [['product_id' => $cheap->id, 'qty' => 1]]);
@@ -78,7 +64,7 @@ class OrderMarginTest extends TestCase
 
         $this->assertFalse((bool) $byNumber['000001']['is_low_margin']);
         $this->assertTrue((bool) $byNumber[$lowOrder->number]['is_low_margin']);
-        $this->assertArrayHasKey('cost_snapshot', $byNumber[$lowOrder->number]['items'][0]);
+        $this->assertArrayHasKey('plan_cost', $byNumber[$lowOrder->number]['items'][0]);
     }
 
     public function test_order_without_items_has_no_margin(): void

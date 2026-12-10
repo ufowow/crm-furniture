@@ -58,7 +58,11 @@ class StockController extends Controller
     }
 
     /**
-     * Incoming delivery of a material (reason `purchase`).
+     * Incoming delivery of a material (reason `purchase`, spec §5 rule 9):
+     * the quantity and the price per unit; the toggle «Обновить цену
+     * материала» (on by default) moves the reference price to the price of
+     * the delivery. Without a price (an old client) the movement costs the
+     * current reference price.
      */
     public function receive(Request $request): JsonResponse|RedirectResponse
     {
@@ -67,17 +71,25 @@ class StockController extends Controller
         $data = $request->validate([
             'material_id' => ['required', Rule::exists('materials', 'id')->where('tenant_id', $tenant->id)],
             'qty' => ['required', 'numeric', 'gt:0'],
+            'unit_price' => ['nullable', 'integer', 'min:0'],
+            'update_price' => ['nullable', 'boolean'],
         ]);
 
         $material = Material::query()->findOrFail($data['material_id']);
         $qty = (float) $data['qty'];
 
-        $movement = $this->stock->receive($material, $qty, $request->user()?->id);
+        $movement = $this->stock->receive(
+            $material,
+            $qty,
+            $request->user()?->id,
+            isset($data['unit_price']) ? (int) $data['unit_price'] : null,
+            (bool) ($data['update_price'] ?? true),
+        );
 
         if ($request->wantsJson()) {
             return response()->json([
                 'data' => $this->presentMaterial($material, $request->user()),
-                'movement' => ['id' => $movement->id, 'qty' => $qty, 'reason' => $movement->reason],
+                'movement' => ['id' => $movement->id, 'qty' => $qty, 'reason' => $movement->reason, 'unit_cost' => (int) $movement->unit_cost],
             ]);
         }
 

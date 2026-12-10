@@ -56,6 +56,19 @@ trait CreatesWorkspace
         return $tenant->roles()->where('name', $name)->firstOrFail();
     }
 
+    /**
+     * A member with his own role of the given permissions (code => scope) —
+     * for the combinations the role presets do not cover.
+     *
+     * @param  array<string, string>  $permissions
+     */
+    protected function memberWithRole(Tenant $tenant, array $permissions): User
+    {
+        $role = app(RoleService::class)->create($tenant, 'Роль '.fake()->unique()->word(), $permissions);
+
+        return $this->addMember($tenant, $role);
+    }
+
     protected function actAsMember(User $user, Tenant $tenant): static
     {
         return $this->actingAs($user)->withSession(['tenant_id' => $tenant->id]);

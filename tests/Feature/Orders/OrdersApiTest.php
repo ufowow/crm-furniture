@@ -38,7 +38,9 @@ class OrdersApiTest extends TestCase
             ->assertJsonPath('data.number', '000001')
             ->assertJsonPath('data.status.name', 'Новый')
             ->assertJsonPath('data.items.0.unit_price', 575000)
-            ->assertJsonPath('data.items.0.cost_snapshot', 440000)
+            ->assertJsonPath('data.items.0.plan_cost', 440000)
+            ->assertJsonPath('data.cost_basis', 'plan')
+            ->assertJsonPath('data.plan_cost', 880000)
             ->assertJsonPath('data.total', 1150000)
             ->assertJsonPath('data.balance_due', 950000)
             ->assertJsonPath('data.prepayment', 200000);
@@ -54,7 +56,7 @@ class OrdersApiTest extends TestCase
         $this->actAsMember($owner, $tenant)
             ->getJson("/orders/{$order->id}")
             ->assertOk()
-            ->assertJsonPath('data.items.0.cost_snapshot', 440000)
+            ->assertJsonPath('data.items.0.plan_cost', 440000)
             ->assertJsonPath('data.items.0.unit_price', 575000)
             ->assertJsonPath('data.total', 1150000);
     }

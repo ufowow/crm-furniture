@@ -35,6 +35,8 @@ class RoleService
                 'clients.edit' => 'all',
                 'products.view' => 'all',
                 'products.edit' => 'all',
+                'operations.view' => 'all',
+                'operations.edit' => 'all',
                 'documents.view' => 'all',
                 'documents.generate' => 'all',
                 'documents.send' => 'all',

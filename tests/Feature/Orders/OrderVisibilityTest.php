@@ -46,7 +46,7 @@ class OrderVisibilityTest extends TestCase
             $this->assertArrayNotHasKey($key, $row);
         }
 
-        foreach (['unit_price', 'cost_snapshot'] as $key) {
+        foreach (['unit_price', 'plan_cost'] as $key) {
             $this->assertArrayNotHasKey($key, $row['items'][0]);
         }
     }
@@ -112,7 +112,7 @@ class OrderVisibilityTest extends TestCase
             $this->assertSame(575000, $row['total']);
             $this->assertArrayHasKey('prepayment', $row);
             $this->assertArrayHasKey('balance_due', $row);
-            $this->assertArrayNotHasKey('cost_snapshot', $row['items'][0]);
+            $this->assertArrayNotHasKey('plan_cost', $row['items'][0]);
             $this->assertArrayNotHasKey('profit', $row);
             $this->assertArrayNotHasKey('margin', $row);
         }
@@ -126,10 +126,15 @@ class OrderVisibilityTest extends TestCase
 
         $row = $this->actAsMember($owner, $tenant)->getJson("/orders/{$order->id}")->assertOk()->json('data');
 
-        $this->assertSame(440000, $row['items'][0]['cost_snapshot']);
+        $this->assertSame(440000, $row['items'][0]['plan_cost']);
+        $this->assertSame(440000, $row['plan_cost']);
+        $this->assertSame('plan', $row['cost_basis']);
+        $this->assertArrayNotHasKey('fact_cost', $row);
+        $this->assertArrayNotHasKey('deviation', $row);
         $this->assertSame(135000, $row['profit']);
         $this->assertFalse($row['is_low_margin']);
         $this->assertArrayHasKey('margin', $row);
+        $this->assertArrayHasKey('current_margin', $row);
     }
 
     public function test_take_without_tasks_take_is_forbidden(): void

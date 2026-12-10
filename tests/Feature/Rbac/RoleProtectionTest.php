@@ -58,7 +58,7 @@ class RoleProtectionTest extends TestCase
             ->assertForbidden();
 
         $this->assertNull($ownerRole->fresh()->deleted_at);
-        $this->assertCount(27, $ownerRole->fresh()->rolePermissions()->get());
+        $this->assertCount(30, $ownerRole->fresh()->rolePermissions()->get());
     }
 
     public function test_owner_role_cannot_be_deleted_via_service(): void

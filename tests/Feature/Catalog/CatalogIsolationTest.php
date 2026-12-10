@@ -10,6 +10,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesOrders;
 use Tests\Concerns\CreatesWorkspace;
 use Tests\TestCase;
 
@@ -19,7 +20,7 @@ use Tests\TestCase;
  */
 class CatalogIsolationTest extends TestCase
 {
-    use CreatesWorkspace, RefreshDatabase;
+    use CreatesOrders, CreatesWorkspace, RefreshDatabase;
 
     public function test_workspace_b_sees_no_catalog_data_of_workspace_a(): void
     {
@@ -29,7 +30,7 @@ class CatalogIsolationTest extends TestCase
         $client = Client::factory()->create(['tenant_id' => $tenantA->id, 'name' => 'Клиент мастерской А']);
         $material = Material::factory()->create(['tenant_id' => $tenantA->id, 'name' => 'Труба мастерской А', 'price' => 99000]);
         $product = Product::factory()->create(['tenant_id' => $tenantA->id, 'name' => 'Изделие мастерской А']);
-        $product->materials()->attach($material->id, ['qty' => 1]);
+        $this->addMaterialLine($product, $material->id, 1);
         StockMovement::create(['tenant_id' => $tenantA->id, 'material_id' => $material->id, 'qty' => 5, 'reason' => 'purchase']);
 
         foreach ([

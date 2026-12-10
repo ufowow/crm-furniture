@@ -27,6 +27,7 @@ class StockMovement extends Model
         'qty',
         'reason',
         'order_id',
+        'unit_cost',
         'created_by',
         'comment',
     ];
@@ -40,6 +41,7 @@ class StockMovement extends Model
     {
         return [
             'qty' => 'decimal:3',
+            'unit_cost' => 'integer',
         ];
     }
 

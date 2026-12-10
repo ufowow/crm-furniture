@@ -5,10 +5,12 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Position of an order: the price and the cost are frozen at creation
- * (spec §4.3, §5 rule 1).
+ * Position of an order: the sale price and the plan of the cost are frozen at
+ * creation (spec §4.3, §5 rule 1); the fact is written later, by the write-off
+ * trigger (addendum №1 §2.3).
  */
 class OrderItem extends Model
 {
@@ -25,7 +27,10 @@ class OrderItem extends Model
         'product_id',
         'qty',
         'unit_price',
-        'cost_snapshot',
+        'plan_lines',
+        'plan_cost',
+        'plan_materials_cost',
+        'plan_operations_cost',
     ];
 
     /**
@@ -38,7 +43,10 @@ class OrderItem extends Model
         return [
             'qty' => 'decimal:3',
             'unit_price' => 'integer',
-            'cost_snapshot' => 'integer',
+            'plan_lines' => 'array',
+            'plan_cost' => 'integer',
+            'plan_materials_cost' => 'integer',
+            'plan_operations_cost' => 'integer',
         ];
     }
 
@@ -50,5 +58,10 @@ class OrderItem extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    public function costFacts(): HasMany
+    {
+        return $this->hasMany(OrderCostFact::class);
     }
 }

@@ -25,6 +25,7 @@ class PermissionCatalogTest extends TestCase
             'orders.edit' => true,
             'orders.delete' => false,
             'orders.change_status' => true,
+            'orders.edit_fact' => false,
             'tasks.view' => true,
             'tasks.take' => true,
             'tasks.complete' => true,
@@ -32,6 +33,8 @@ class PermissionCatalogTest extends TestCase
             'products.view' => false,
             'products.edit' => false,
             'products.view_cost' => false,
+            'operations.view' => false,
+            'operations.edit' => false,
             'stock.view' => false,
             'stock.edit' => false,
             'stock.receive' => false,
@@ -54,7 +57,7 @@ class PermissionCatalogTest extends TestCase
     {
         $this->seed(PermissionSeeder::class);
 
-        $this->assertSame(27, Permission::query()->count());
+        $this->assertSame(30, Permission::query()->count());
 
         $catalog = Permission::query()->pluck('supports_own_scope', 'code')->all();
 
@@ -73,7 +76,7 @@ class PermissionCatalogTest extends TestCase
         $this->seed(PermissionSeeder::class);
         $this->seed(PermissionSeeder::class);
 
-        $this->assertSame(27, Permission::query()->count());
+        $this->assertSame(30, Permission::query()->count());
     }
 
     public function test_catalog_supports_own_scope_only_where_spec_allows(): void

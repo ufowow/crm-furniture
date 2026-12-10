@@ -24,7 +24,7 @@ class RolesApiTest extends TestCase
         $this->assertCount(5, $response->json('data'));
         $this->assertSame('Владелец', $response->json('data.0.name'));
         $this->assertTrue($response->json('data.0.is_owner'));
-        $this->assertCount(27, $response->json('permissions'));
+        $this->assertCount(30, $response->json('permissions'));
         $this->assertSame('Заказы', $response->json('modules.orders'));
     }
 

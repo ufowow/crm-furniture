@@ -37,6 +37,7 @@ class PermissionCatalog
             'orders' => 'Заказы',
             'tasks' => 'Задания',
             'products' => 'Изделия и услуги',
+            'operations' => 'Операции',
             'stock' => 'Склад',
             'clients' => 'Клиенты',
             'documents' => 'Документы',
@@ -85,6 +86,7 @@ class PermissionCatalog
             ['orders.edit', 'orders', 'Редактирование заказов', true],
             ['orders.delete', 'orders', 'Удаление заказов', false],
             ['orders.change_status', 'orders', 'Смена статуса заказа', true],
+            ['orders.edit_fact', 'orders', 'Правка фактической себестоимости заказа', false],
             // Задания
             ['tasks.view', 'tasks', 'Просмотр заданий', true],
             ['tasks.take', 'tasks', 'Взять задание в работу', true],
@@ -94,6 +96,9 @@ class PermissionCatalog
             ['products.view', 'products', 'Просмотр изделий и услуг', false],
             ['products.edit', 'products', 'Редактирование изделий и услуг', false],
             ['products.view_cost', 'products', 'Просмотр себестоимости изделий', false],
+            // Операции
+            ['operations.view', 'operations', 'Просмотр операций', false],
+            ['operations.edit', 'operations', 'Редактирование операций', false],
             // Склад
             ['stock.view', 'stock', 'Просмотр склада', false],
             ['stock.edit', 'stock', 'Редактирование склада', false],

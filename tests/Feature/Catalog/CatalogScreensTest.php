@@ -6,6 +6,7 @@ use App\Models\Client;
 use App\Models\Material;
 use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesOrders;
 use Tests\Concerns\CreatesWorkspace;
 use Tests\TestCase;
 
@@ -16,7 +17,7 @@ use Tests\TestCase;
  */
 class CatalogScreensTest extends TestCase
 {
-    use CreatesWorkspace, RefreshDatabase;
+    use CreatesOrders, CreatesWorkspace, RefreshDatabase;
 
     public function test_owner_sees_clients_stock_and_products_screens(): void
     {
@@ -64,8 +65,9 @@ class CatalogScreensTest extends TestCase
     {
         [$owner, $tenant] = $this->createWorkspace();
         $material = Material::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Труба 40×40']);
-        $product = Product::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Кресло', 'labor_hours' => 2]);
-        $product->materials()->attach($material->id, ['qty' => 2]);
+        $product = Product::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Кресло']);
+        $this->addMaterialLine($product, $material->id, 2);
+        $this->addWorkLine($product, $tenant, 2);
 
         $this->actAsMember($owner, $tenant)
             ->get('/products?create=1')
@@ -74,14 +76,18 @@ class CatalogScreensTest extends TestCase
             ->assertSee('type="range"', false)
             // Явные индексы в именах полей (materials[0][material_id]) — авто-индекс
             // [] разъезжал пары «материал + количество» и ломал создание (см. CatalogCrudTest).
-            ->assertSee('materials[${index}][material_id]', false);
+            ->assertSee('materials[${index}][material_id]', false)
+            ->assertSee('operations[${index}][operation_id]', false)
+            // Часов работы как отдельного поля больше нет (дополнение №1 §1.4).
+            ->assertDontSee('name="labor_hours"', false);
 
         $this->actAsMember($owner, $tenant)
             ->get("/products?edit={$product->id}")
             ->assertOk()
             ->assertSee('Кресло')
             ->assertSee('Труба 40×40')
-            ->assertSee('materials[${index}][material_id]', false);
+            ->assertSee('materials[${index}][material_id]', false)
+            ->assertSee('operations[${index}][operation_id]', false);
     }
 
     public function test_storekeeper_sees_stock_without_purchase_prices(): void
@@ -174,18 +180,21 @@ class CatalogScreensTest extends TestCase
 
         $this->actAsMember($owner, $tenant)->get('/products?create=1');
 
+        $work = $this->workOperation($tenant);
+
         $this->actAsMember($owner, $tenant)
             ->post('/products', [
                 'name' => 'Кресло',
-                'labor_hours' => 2,
                 'markup_percent' => 30,
                 'materials' => [['material_id' => $material->id, 'qty' => '2']],
+                'operations' => [['operation_id' => $work->id, 'qty' => '2']],
             ])
             ->assertRedirect('/products')
             ->assertSessionHas('success');
 
         $product = Product::query()->where('tenant_id', $tenant->id)->sole();
-        $this->assertSame([$material->id], $product->materials()->pluck('materials.id')->all());
-        $this->assertSame(2.0, (float) $product->materials()->first()->pivot->qty);
+        $this->assertSame([$material->id], $product->materialLines()->pluck('material_id')->all());
+        $this->assertSame(2.0, (float) $product->materialLines()->first()->qty);
+        $this->assertSame([$work->id], $product->operationLines()->pluck('operation_id')->all());
     }
 }

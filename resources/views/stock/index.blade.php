@@ -52,7 +52,8 @@
                     </div>
 
                     <form method="POST" action="{{ route('stock.receive') }}"
-                          class="mt-4 grid gap-4 sm:grid-cols-3 sm:items-start" x-show="receiving" x-cloak>
+                          class="mt-4 grid gap-4 sm:grid-cols-3 sm:items-start" x-show="receiving" x-cloak
+                          x-data="{ priceRub: @js(old('unit_price') !== null && old('unit_price') !== '' ? ((int) old('unit_price')) / 100 : '') }">
                         @csrf
 
                         <div>
@@ -76,11 +77,74 @@
                             <x-input-error :messages="$errors->get('qty')" class="mt-2" />
                         </div>
 
+                        @if ($canSeeCost)
+                            {{-- Цена за единицу приходит копейками, как и везде (спека §4, §5 правило 9);
+                                 пустое поле уходит пустым — приход берёт цену справочника --}}
+                            <div>
+                                <x-input-label for="receive-price" :value="__('Цена за единицу, ₽')" />
+                                <x-text-input id="receive-price" type="number" min="0" step="0.01"
+                                              x-model.number="priceRub" class="block mt-1 w-full" />
+                                <input type="hidden" name="unit_price"
+                                       :value="Number(priceRub) > 0 ? Math.round(Number(priceRub) * 100) : ''">
+                                <x-input-error :messages="$errors->get('unit_price')" class="mt-2" />
+                            </div>
+
+                            {{-- Скрытый ноль перед чекбоксом: без галочки уйдёт 0, с галочкой — 1 --}}
+                            <input type="hidden" name="update_price" value="0">
+                            <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                                <input type="checkbox" name="update_price" value="1" checked
+                                       class="rounded border-gray-300 dark:border-gray-700 dark:bg-gray-900 text-indigo-600 focus:ring-indigo-500">
+                                {{ __('Обновить цену материала') }}
+                            </label>
+                        @endif
+
                         <div class="flex items-center gap-3 sm:mt-6">
                             <x-primary-button>{{ __('Оприходовать') }}</x-primary-button>
                             <x-secondary-button type="button" @click="receiving = false">{{ __('Отмена') }}</x-secondary-button>
                         </div>
                     </form>
+                </div>
+            @endif
+
+            @php($import = session('import'))
+
+            {{-- Импорт номенклатуры из файла (спека §9, критерий 11.2): создание материалов
+                 с закупочными ценами — только тем, кому цены видны (паттерн прав материалов) --}}
+            @if ($nomenclature)
+                <div class="p-4 sm:p-8 bg-white dark:bg-gray-800 shadow sm:rounded-lg">
+                    <h3 class="font-semibold text-lg text-gray-900 dark:text-gray-100">{{ __('Импорт номенклатуры') }}</h3>
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                        {{ __('Столбцы: Наименование, Ед., Цена ₽, Остаток, Мин. остаток; первая строка — заголовок. Поддерживаются CSV и XLSX.') }}
+                    </p>
+
+                    @if ($import)
+                        @if (($import['created'] ?? 0) > 0)
+                            <div class="mt-3 p-4 bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200 rounded-lg">
+                                {{ __('Создано материалов: :n', ['n' => $import['created']]) }}
+                            </div>
+                        @endif
+
+                        {{-- Ошибки строк показываются списком (спека §11.2) --}}
+                        @if (! empty($import['errors']))
+                            <div class="mt-3 p-4 bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 rounded-lg">
+                                <p class="font-semibold">{{ __('Строки с ошибками не записаны:') }}</p>
+                                <ul class="mt-2 list-disc list-inside space-y-1 text-sm">
+                                    @foreach ($import['errors'] as $error)
+                                        <li>{{ __('строка :row — :message', ['row' => $error['row'], 'message' => $error['message']]) }}</li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        @endif
+                    @endif
+
+                    <form method="POST" action="{{ route('materials.import') }}" enctype="multipart/form-data"
+                          class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+                        @csrf
+                        <input type="file" name="file" accept=".csv,.xlsx" required
+                               class="block w-full sm:w-96 text-sm text-gray-500 dark:text-gray-400 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 dark:file:bg-gray-700 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-gray-700 dark:file:text-gray-200 hover:file:bg-gray-200 dark:hover:file:bg-gray-600" />
+                        <x-primary-button>{{ __('Импортировать') }}</x-primary-button>
+                    </form>
+                    <x-input-error :messages="$errors->get('file')" class="mt-2" />
                 </div>
             @endif
 

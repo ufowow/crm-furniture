@@ -51,7 +51,7 @@ class RolePresetTest extends TestCase
             array_fill_keys(PermissionCatalog::codes(), 'all'),
             $ownerRole->permissions(),
         );
-        $this->assertCount(27, $ownerRole->rolePermissions);
+        $this->assertCount(30, $ownerRole->rolePermissions);
     }
 
     public function test_worker_preset_uses_own_scope(): void
